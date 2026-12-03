@@ -104,6 +104,9 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     const startTime = Date.now()
     const allFindings: ScoredFinding[] = []
     let totalCostUsd = 0
+    // Non-refundable worst-case reservations, tracked separately from reported
+    // cost. Retained even when a source fails, returns null or under-reports.
+    let reservedCostUsd = 0
     let sourcesAttempted = 0
     let sourcesSucceeded = 0
     let stoppedAtPhase: number | undefined
@@ -114,10 +117,18 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     for (const phaseGroup of this.phases) {
       if (signal?.aborted) break
 
-      const phaseResult = await this.executePhase(subject, phaseGroup, signal, hooks)
+      const phaseResult = await this.executePhase(
+        subject,
+        phaseGroup,
+        signal,
+        hooks,
+        this.remainingBudget(reservedCostUsd)
+      )
       sourcesAttempted += phaseResult.sourcesAttempted
       sourcesSucceeded += phaseResult.sourcesSucceeded
       totalCostUsd += phaseResult.costUsd
+      // Commit reservations regardless of reported cost or outcome.
+      reservedCostUsd += phaseResult.reservedCostUsd
       allFindings.push(...phaseResult.findings)
 
       hooks?.onPhaseComplete?.(subject, phaseGroup.phase, phaseResult.findings)
@@ -171,11 +182,65 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
   }
 
   /**
+   * Remaining per-subject budget, or undefined when no limit is configured.
+   * Admits against committed reservations (not reported cost), so a failed,
+   * null or under-reported call cannot reopen budget it already committed.
+   */
+  private remainingBudget(reservedEstimateUsd: number): number | undefined {
+    const limit = this.config.costLimits?.maxCostPerSubject
+    if (limit === undefined) return undefined
+    const remaining = limit - reservedEstimateUsd
+    return remaining > 0 ? remaining : 0
+  }
+
+  /**
+   * Worst-case reservation for one source: 0 for free sources, otherwise the
+   * source-declared estimate. Returns undefined when a paid source has no
+   * usable estimate, so callers can fail closed instead of assuming free.
+   */
+  private static reservationForSource(source: MinimalSource<ResearchSubject>): number | undefined {
+    if (source.isFree) return 0
+    const estimate = source.estimatedCostPerQuery
+    if (typeof estimate !== "number" || !Number.isFinite(estimate) || estimate < 0) return undefined
+    return estimate
+  }
+
+  /**
+   * Select sources that fit within the remaining budget, preserving input
+   * order. An unaffordable paid source is skipped rather than blocking later
+   * free/cheaper work. A paid source with an unusable estimate is skipped,
+   * never treated as free.
+   */
+  private static affordableSources<T extends ResearchSubject>(
+    sources: MinimalSource<T>[],
+    remainingBudgetUsd: number | undefined
+  ): { dispatched: MinimalSource<T>[]; reservedUsd: number; skipped: MinimalSource<T>[] } {
+    if (remainingBudgetUsd === undefined)
+      return { dispatched: sources, reservedUsd: 0, skipped: [] }
+    const dispatched: MinimalSource<T>[] = []
+    const skipped: MinimalSource<T>[] = []
+    let reservedUsd = 0
+    for (const source of sources) {
+      const estimate = ResearchOrchestrator.reservationForSource(source)
+      if (estimate !== undefined && reservedUsd + estimate <= remainingBudgetUsd) {
+        reservedUsd += estimate
+        dispatched.push(source)
+      } else {
+        skipped.push(source)
+      }
+    }
+    return { dispatched, reservedUsd, skipped }
+  }
+
+  /**
    * Execute all available sources in a single phase.
    *
    * By default, sources run concurrently via Promise.allSettled(). When
    * `phaseGroup.sequential` is true, sources run one at a time in order,
    * stopping at the first source that returns a non-null finding.
+   *
+   * Sources whose worst-case estimate exceeds the remaining per-subject budget
+   * are not dispatched at all.
    *
    * Fires onSourceAttempt before each lookup and onSourceComplete after.
    * Returns the phase's findings, attempt/success counts, and cost.
@@ -184,16 +249,24 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     subject: TSubject,
     phaseGroup: SourcePhaseGroup<TSubject>,
     signal: AbortSignal | undefined,
-    hooks: LifecycleHooks<TSubject, TOutput> | undefined
+    hooks: LifecycleHooks<TSubject, TOutput> | undefined,
+    remainingBudgetUsd: number | undefined
   ): Promise<{
     findings: ScoredFinding[]
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reservedCostUsd: number
   }> {
     const availableSources = phaseGroup.sources.filter((s) => s.isAvailable())
-    if (availableSources.length === 0) {
-      return { findings: [], sourcesAttempted: 0, sourcesSucceeded: 0, costUsd: 0 }
+    if (availableSources.length === 0 || signal?.aborted) {
+      return {
+        findings: [],
+        sourcesAttempted: 0,
+        sourcesSucceeded: 0,
+        costUsd: 0,
+        reservedCostUsd: 0,
+      }
     }
 
     if (phaseGroup.sequential) {
@@ -202,11 +275,50 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         availableSources,
         phaseGroup.phase,
         signal,
-        hooks
+        hooks,
+        remainingBudgetUsd
       )
     }
 
-    return this.executePhaseConcurrently(subject, availableSources, phaseGroup.phase, signal, hooks)
+    const { dispatched, skipped } = ResearchOrchestrator.affordableSources(
+      availableSources,
+      remainingBudgetUsd
+    )
+    this.recordSkippedSources(skipped, phaseGroup.phase)
+    if (dispatched.length === 0) {
+      return {
+        findings: [],
+        sourcesAttempted: 0,
+        sourcesSucceeded: 0,
+        costUsd: 0,
+        reservedCostUsd: 0,
+      }
+    }
+
+    // Concurrent dispatch reserves every admitted source before any lookup.
+    return this.executePhaseConcurrently(subject, dispatched, phaseGroup.phase, signal, hooks)
+  }
+
+  /** Record why sources were not attempted, without firing onSourceAttempt. */
+  private recordSkippedSources(skipped: MinimalSource<TSubject>[], phase: number): void {
+    for (const source of skipped) this.recordSkippedSource(source, phase)
+  }
+
+  private recordSkippedSource(source: MinimalSource<TSubject>, phase: number): void {
+    this.telemetry.recordEvent("source.skipped_budget", {
+      source: source.name,
+      phase,
+      estimatedCostUsd: ResearchOrchestrator.reservationForSource(source),
+    })
+  }
+
+  private recordReservation(phase: number, reservedCostUsd: number, reportedCostUsd: number): void {
+    this.telemetry.recordEvent("source.phase_reservation", {
+      phase,
+      reservedCostUsd,
+      reportedCostUsd,
+      committedBudgetUsd: Math.max(reservedCostUsd, reportedCostUsd),
+    })
   }
 
   /**
@@ -223,6 +335,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reservedCostUsd: number
   }> {
     const timeoutSignal = AbortSignal.timeout(120_000)
     const phaseSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
@@ -237,11 +350,18 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     const findings: ScoredFinding[] = []
     let costUsd = 0
     let sourcesSucceeded = 0
+    let reservedCostUsd = 0
 
     for (let i = 0; i < results.length; i++) {
       const result = results[i]!
       const source = availableSources[i]!
       const finding = result.status === "fulfilled" ? (result.value as RawFinding | null) : null
+      // Each attempted source retains its own reservation. Higher reported
+      // spend for another source cannot absorb a failed source's reservation.
+      reservedCostUsd += Math.max(
+        ResearchOrchestrator.reservationForSource(source) ?? 0,
+        finding?.costUsd ?? 0
+      )
 
       if (result.status === "rejected") {
         this.telemetry.recordError(
@@ -274,7 +394,14 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
     }
 
-    return { findings, sourcesAttempted: availableSources.length, sourcesSucceeded, costUsd }
+    this.recordReservation(phase, reservedCostUsd, costUsd)
+    return {
+      findings,
+      sourcesAttempted: availableSources.length,
+      sourcesSucceeded,
+      costUsd,
+      reservedCostUsd: Math.max(reservedCostUsd, costUsd),
+    }
   }
 
   /**
@@ -286,12 +413,14 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     availableSources: MinimalSource<TSubject>[],
     phase: number,
     signal: AbortSignal | undefined,
-    hooks: LifecycleHooks<TSubject, TOutput> | undefined
+    hooks: LifecycleHooks<TSubject, TOutput> | undefined,
+    remainingBudgetUsd: number | undefined
   ): Promise<{
     findings: ScoredFinding[]
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reservedCostUsd: number
   }> {
     const timeoutSignal = AbortSignal.timeout(120_000)
     const phaseSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
@@ -300,10 +429,21 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     let costUsd = 0
     let sourcesAttempted = 0
     let sourcesSucceeded = 0
+    let reservedCostUsd = 0
 
     for (const source of availableSources) {
       if (phaseSignal.aborted) break
+      const estimate = ResearchOrchestrator.reservationForSource(source)
+      if (
+        remainingBudgetUsd !== undefined &&
+        (estimate === undefined || reservedCostUsd + estimate > remainingBudgetUsd)
+      ) {
+        this.recordSkippedSource(source, phase)
+        continue
+      }
 
+      // Reserve immediately before lookup; do not refund null/failure.
+      reservedCostUsd += estimate ?? 0
       sourcesAttempted++
 
       let finding: RawFinding | null = null
@@ -332,6 +472,8 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
 
       if (finding) {
+        // Keep the reservation, but charge higher known spend if reported.
+        reservedCostUsd += Math.max(0, finding.costUsd - (estimate ?? 0))
         costUsd += finding.costUsd
         sourcesSucceeded++
         findings.push({
@@ -345,7 +487,15 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
     }
 
-    return { findings, sourcesAttempted, sourcesSucceeded, costUsd }
+    const committedBudgetUsd = Math.max(reservedCostUsd, costUsd)
+    this.recordReservation(phase, reservedCostUsd, costUsd)
+    return {
+      findings,
+      sourcesAttempted,
+      sourcesSucceeded,
+      costUsd,
+      reservedCostUsd: committedBudgetUsd,
+    }
   }
 
   /**

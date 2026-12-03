@@ -636,6 +636,289 @@ describe("ResearchOrchestrator", () => {
       expect(result.findings).toHaveLength(1)
       expect(result.sourcesAttempted).toBe(1)
     })
+
+    describe("per-subject estimated dispatch bound", () => {
+      it("dispatches only sources affordable within the remaining budget", async () => {
+        const calls: string[] = []
+        const paid = (name: string) =>
+          createMockSource({
+            name,
+            isFree: false,
+            estimatedCostPerQuery: 0.01,
+            onLookup: () => calls.push(name),
+          })
+
+        const result = await new ResearchOrchestrator(
+          [makePhase(1, [paid("a"), paid("b"), paid("c")])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.025 } }
+        ).debrief(makeSubject())
+
+        expect(calls).toEqual(["a", "b"])
+        expect(result.sourcesAttempted).toBe(2)
+        expect(result.totalCostUsd).toBeLessThanOrEqual(0.025)
+      })
+
+      it("skips a source whose estimate alone exceeds the remaining budget", async () => {
+        const calls: string[] = []
+        const expensive = createMockSource({
+          name: "expensive",
+          isFree: false,
+          estimatedCostPerQuery: 1,
+          onLookup: () => calls.push("expensive"),
+        })
+        const cheap = createMockSource({
+          name: "cheap",
+          isFree: false,
+          estimatedCostPerQuery: 0.005,
+          onLookup: () => calls.push("cheap"),
+        })
+
+        await new ResearchOrchestrator(
+          [makePhase(1, [expensive, cheap])],
+          createMockSynthesizer(),
+          {
+            costLimits: { maxCostPerSubject: 0.01 },
+          }
+        ).debrief(makeSubject())
+
+        expect(calls).toEqual(["cheap"])
+      })
+
+      it("carries the spent estimate into the next phase", async () => {
+        const phase2Calls: string[] = []
+        const phase1 = createMockSource({
+          name: "phase1",
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          finding: makeFinding({ costUsd: 0.02 }),
+        })
+        const phase2 = createMockSource({
+          name: "phase2",
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          onLookup: () => phase2Calls.push("phase2"),
+        })
+
+        const result = await new ResearchOrchestrator(
+          [makePhase(1, [phase1]), makePhase(2, [phase2])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.03 } }
+        ).debrief(makeSubject())
+
+        expect(phase1.lookup).toHaveBeenCalledTimes(1)
+        expect(phase2Calls).toEqual([])
+        expect(result.sourcesAttempted).toBe(1)
+        expect(result.totalCostUsd).toBe(0.03)
+      })
+
+      it("still runs free sources when the paid estimate is unaffordable", async () => {
+        const calls: string[] = []
+        const paid = createMockSource({
+          name: "paid",
+          isFree: false,
+          estimatedCostPerQuery: 1,
+          onLookup: () => calls.push("paid"),
+        })
+        const free = createMockSource({
+          name: "free",
+          isFree: true,
+          onLookup: () => calls.push("free"),
+        })
+
+        await new ResearchOrchestrator([makePhase(1, [paid, free])], createMockSynthesizer(), {
+          costLimits: { maxCostPerSubject: 0.001 },
+        }).debrief(makeSubject())
+
+        expect(calls).toEqual(["free"])
+      })
+
+      it("charges the worst-case estimate for a failed lookup that returns no cost", async () => {
+        const calls: string[] = []
+        const failing = createMockSource({
+          name: "failing",
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          shouldThrow: true,
+          onLookup: () => calls.push("failing"),
+        })
+        const next = createMockSource({
+          name: "next",
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          onLookup: () => calls.push("next"),
+        })
+
+        await new ResearchOrchestrator([makePhase(1, [failing, next])], createMockSynthesizer(), {
+          costLimits: { maxCostPerSubject: 0.015 },
+        }).debrief(makeSubject())
+
+        expect(calls).toEqual(["failing"])
+      })
+
+      it.each(["throw", "null"] as const)(
+        "retains %s-call reservations across phases even though reported cost is zero",
+        async (outcome) => {
+          const laterCalls: string[] = []
+          const failed = createMockSource({
+            name: "failed",
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            shouldThrow: outcome === "throw",
+            finding: outcome === "null" ? null : undefined,
+          })
+          const later = createMockSource({
+            name: "later",
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            onLookup: () => laterCalls.push("later"),
+          })
+
+          const result = await new ResearchOrchestrator(
+            [makePhase(1, [failed]), makePhase(2, [later])],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject())
+
+          expect(failed.lookup).toHaveBeenCalledTimes(1)
+          expect(laterCalls).toEqual([])
+          expect(result.totalCostUsd).toBe(0) // failed call and no findings: reservation is not reported as actual cost
+          expect(result.sourcesAttempted).toBe(1)
+        }
+      )
+
+      it("does not reopen budget when a successful source under-reports its estimate", async () => {
+        const laterCalls: string[] = []
+        const underReporter = createMockSource({
+          name: "under-reporter",
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          finding: makeFinding({ costUsd: 0.001 }),
+        })
+        const later = createMockSource({
+          name: "later",
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          onLookup: () => laterCalls.push("later"),
+        })
+
+        await new ResearchOrchestrator(
+          [makePhase(1, [underReporter]), makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.03 } }
+        ).debrief(makeSubject())
+
+        expect(laterCalls).toEqual([])
+      })
+
+      it("rejects negative and non-finite paid source estimates", async () => {
+        const calls: string[] = []
+        const invalid = [-1, Number.NaN, Number.POSITIVE_INFINITY].map((estimate, index) =>
+          createMockSource({
+            name: `invalid-${index}`,
+            isFree: false,
+            estimatedCostPerQuery: estimate,
+            onLookup: () => calls.push(`invalid-${index}`),
+          })
+        )
+        const valid = createMockSource({
+          name: "valid",
+          isFree: false,
+          estimatedCostPerQuery: 0.005,
+          onLookup: () => calls.push("valid"),
+        })
+
+        const missing = createMockSource({ name: "missing", isFree: false })
+        Object.defineProperty(missing, "estimatedCostPerQuery", { value: undefined })
+        await new ResearchOrchestrator(
+          [makePhase(1, [...invalid, missing, valid])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.01 } }
+        ).debrief(makeSubject())
+
+        expect(calls).toEqual(["valid"])
+        expect(missing.lookup).not.toHaveBeenCalled()
+      })
+
+      it("does not reserve sequential candidates that never run after the first success", async () => {
+        const first = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          finding: makeFinding({ costUsd: 0.001 }),
+        })
+        const unused = createMockSource({ isFree: false, estimatedCostPerQuery: 0.01 })
+        const later = createMockSource({ isFree: false, estimatedCostPerQuery: 0.01 })
+        await new ResearchOrchestrator(
+          [{ ...makePhase(1, [first, unused]), sequential: true }, makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.02 } }
+        ).debrief(makeSubject())
+        expect(first.lookup).toHaveBeenCalledTimes(1)
+        expect(unused.lookup).not.toHaveBeenCalled()
+        expect(later.lookup).toHaveBeenCalledTimes(1)
+      })
+
+      it("preserves failed-source reserves alongside another source's higher reported spend", async () => {
+        const failed = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          shouldThrow: true,
+        })
+        const over = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          finding: makeFinding({ costUsd: 0.03 }),
+        })
+        const later = createMockSource({ isFree: false, estimatedCostPerQuery: 0.02 })
+        await new ResearchOrchestrator(
+          [makePhase(1, [failed, over]), makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.06 } }
+        ).debrief(makeSubject())
+        expect(failed.lookup).toHaveBeenCalledTimes(1)
+        expect(over.lookup).toHaveBeenCalledTimes(1)
+        expect(later.lookup).not.toHaveBeenCalled()
+      })
+
+      it("dispatches every available source when no per-subject limit is set", async () => {
+        const calls: string[] = []
+        const paid = (name: string) =>
+          createMockSource({
+            name,
+            isFree: false,
+            estimatedCostPerQuery: 5,
+            onLookup: () => calls.push(name),
+          })
+
+        await new ResearchOrchestrator(
+          [makePhase(1, [paid("a"), paid("b")])],
+          createMockSynthesizer(),
+          {
+            costLimits: {},
+          }
+        ).debrief(makeSubject())
+
+        expect(calls).toEqual(["a", "b"])
+      })
+
+      it("does not fire onSourceAttempt for skipped sources", async () => {
+        const attempted: string[] = []
+        const sources = ["a", "b", "c"].map((name) =>
+          createMockSource({ name, isFree: false, estimatedCostPerQuery: 0.01 })
+        )
+        const hooks: LifecycleHooks<ResearchSubject, { result: string }> = {
+          onSourceAttempt: (_subject, sourceName) => {
+            attempted.push(sourceName)
+          },
+        }
+
+        await new ResearchOrchestrator([makePhase(1, sources)], createMockSynthesizer(), {
+          costLimits: { maxCostPerSubject: 0.015 },
+        }).debrief(makeSubject(), { hooks })
+
+        expect(attempted).toEqual(["a"])
+      })
+    })
   })
 
   describe("debriefBatch", () => {
