@@ -217,22 +217,22 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
   ): {
     dispatched: MinimalSource<T>[]
     reservations: number[] | undefined
-    skipped: MinimalSource<T>[]
+    skipped: { source: MinimalSource<T>; estimate: number | undefined }[]
   } {
     if (remainingBudgetUsd === undefined)
       return { dispatched: sources, reservations: undefined, skipped: [] }
     const reservations: number[] = []
     const dispatched: MinimalSource<T>[] = []
-    const skipped: MinimalSource<T>[] = []
+    const skipped: { source: MinimalSource<T>; estimate: number | undefined }[] = []
     let reservedUsd = 0
     for (const source of sources) {
       const estimate = ResearchOrchestrator.reservationForSource(source)
-      if (estimate !== undefined && this.fitsBudget(reservedUsd + estimate, remainingBudgetUsd)) {
+      if (estimate !== undefined && this.fitsBudget(estimate, remainingBudgetUsd - reservedUsd)) {
         reservedUsd += estimate
         dispatched.push(source)
         reservations.push(estimate)
       } else {
-        skipped.push(source)
+        skipped.push({ source, estimate })
       }
     }
     return { dispatched, reservations, skipped }
@@ -240,6 +240,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
 
   /** Allow only rounding noise relative to the configured USD limit, not a fixed monetary margin. */
   private fitsBudget(amount: number, remaining: number): boolean {
+    if (amount > 0 && remaining <= 0) return false
     if (!Number.isFinite(amount) || !Number.isFinite(remaining)) return amount <= remaining
     const scale = Math.max(
       Math.abs(amount),
@@ -324,15 +325,22 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
   }
 
   /** Record why sources were not attempted, without firing onSourceAttempt. */
-  private recordSkippedSources(skipped: MinimalSource<TSubject>[], phase: number): void {
-    for (const source of skipped) this.recordSkippedSource(source, phase)
+  private recordSkippedSources(
+    skipped: { source: MinimalSource<TSubject>; estimate: number | undefined }[],
+    phase: number
+  ): void {
+    for (const { source, estimate } of skipped) this.recordSkippedSource(source, phase, estimate)
   }
 
-  private recordSkippedSource(source: MinimalSource<TSubject>, phase: number): void {
+  private recordSkippedSource(
+    source: MinimalSource<TSubject>,
+    phase: number,
+    estimate: number | undefined
+  ): void {
     this.telemetry.recordEvent("source.skipped_budget", {
       source: source.name,
       phase,
-      estimatedCostUsd: ResearchOrchestrator.reservationForSource(source),
+      estimatedCostUsd: estimate,
     })
   }
 
@@ -365,9 +373,11 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     const timeoutSignal = AbortSignal.timeout(120_000)
     const phaseSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
 
+    const invoked = availableSources.map(() => false)
     const results = await Promise.allSettled(
-      availableSources.map(async (source) => {
+      availableSources.map(async (source, index) => {
         hooks?.onSourceAttempt?.(subject, source.name, phase)
+        invoked[index] = true
         return source.lookup(subject, phaseSignal)
       })
     )
@@ -383,7 +393,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       const finding = result.status === "fulfilled" ? (result.value as RawFinding | null) : null
       // Each attempted source retains its own reservation. Higher reported
       // spend for another source cannot absorb a failed source's reservation.
-      if (reservations) {
+      if (reservations && invoked[i]) {
         const estimate = reservations[i]!
         const reported = finding?.costUsd ?? 0
         reservedCostUsd += reported > estimate ? reported : estimate
@@ -463,19 +473,19 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         remainingBudgetUsd === undefined ? 0 : ResearchOrchestrator.reservationForSource(source)
       if (
         remainingBudgetUsd !== undefined &&
-        (estimate === undefined || !this.fitsBudget(reservedCostUsd + estimate, remainingBudgetUsd))
+        (estimate === undefined || !this.fitsBudget(estimate, remainingBudgetUsd - reservedCostUsd))
       ) {
-        this.recordSkippedSource(source, phase)
+        this.recordSkippedSource(source, phase, estimate)
         continue
       }
 
-      // Reserve immediately before lookup; do not refund null/failure.
-      reservedCostUsd += estimate ?? 0
       sourcesAttempted++
 
       let finding: RawFinding | null = null
       try {
         hooks?.onSourceAttempt?.(subject, source.name, phase)
+        // Commit only once lookup is about to run, retaining even synchronous failures.
+        reservedCostUsd += estimate ?? 0
         finding = await source.lookup(subject, phaseSignal)
       } catch (error) {
         // Source/hook errors are swallowed — consistent with concurrent path
@@ -487,8 +497,9 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         })
       }
 
+      const reportedCostUsd = finding?.costUsd ?? 0
       try {
-        hooks?.onSourceComplete?.(subject, source.name, finding, finding?.costUsd ?? 0)
+        hooks?.onSourceComplete?.(subject, source.name, finding, reportedCostUsd)
       } catch (error) {
         this.telemetry.recordError(error instanceof Error ? error : new Error(String(error)), {
           source: source.name,
@@ -500,8 +511,8 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
 
       if (finding) {
         // Keep the reservation, but charge higher known spend if reported.
-        if (remainingBudgetUsd !== undefined && finding.costUsd > (estimate ?? 0))
-          reservedCostUsd += finding.costUsd - (estimate ?? 0)
+        if (remainingBudgetUsd !== undefined && reportedCostUsd > (estimate ?? 0))
+          reservedCostUsd += reportedCostUsd - (estimate ?? 0)
         costUsd += finding.costUsd
         sourcesSucceeded++
         findings.push({
