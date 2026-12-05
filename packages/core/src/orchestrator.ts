@@ -35,7 +35,7 @@ import { SourceRateLimiter } from "./rate-limiter.js"
 import { BatchCostTracker } from "./cost-tracker.js"
 import { ParallelBatchRunner } from "./batch-runner.js"
 import { NoopTelemetry } from "./telemetry/noop.js"
-import { reservationUnits, reservationUsd } from "./reservation.js"
+import { reservationUnits, reservationEventValue } from "./reservation.js"
 
 const DEFAULT_CONFIG = {
   concurrency: 5,
@@ -105,6 +105,8 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     const startTime = Date.now()
     const allFindings: ScoredFinding[] = []
     let totalCostUsd = 0
+    // Reported-cost ledger for the finite-limit early stop, exact decimal units.
+    let reportedCostUsd = 0n
     // Non-refundable worst-case reservations, tracked separately from reported
     // cost. Retained even when a source fails, returns null or under-reports.
     let reservedCostUsd = 0n
@@ -128,13 +130,14 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       sourcesAttempted += phaseResult.sourcesAttempted
       sourcesSucceeded += phaseResult.sourcesSucceeded
       totalCostUsd += phaseResult.costUsd
+      reportedCostUsd += phaseResult.reportedCostUsd
       // Commit reservations regardless of reported cost or outcome.
       reservedCostUsd += phaseResult.reservedCostUsd
       allFindings.push(...phaseResult.findings)
 
       hooks?.onPhaseComplete?.(subject, phaseGroup.phase, phaseResult.findings)
 
-      const earlyStopReason = this.checkEarlyStop(allFindings, totalCostUsd)
+      const earlyStopReason = this.checkEarlyStop(allFindings, reportedCostUsd)
       if (earlyStopReason) {
         stoppedAtPhase = phaseGroup.phase
         hooks?.onEarlyStop?.(subject, phaseGroup.phase, earlyStopReason)
@@ -216,18 +219,41 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     }
   }
 
-  private reportedCost(finding: RawFinding | null, source: MinimalSource<TSubject>): number {
+  private captureReportedCost(finding: RawFinding | null): { costUsd: number; error?: Error } {
+    if (finding === null) return { costUsd: 0 }
     try {
-      const cost = finding?.costUsd ?? 0
-      if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) return cost
-      throw new Error("Source reported an invalid cost")
+      const cost: unknown = finding.costUsd
+      if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) return { costUsd: cost }
+      return { costUsd: 0, error: new Error("Source reported an invalid cost") }
     } catch (error) {
-      this.telemetry.recordError(error instanceof Error ? error : new Error(String(error)), {
-        source: source.name,
-        operation: "reported_cost",
-      })
-      return 0
+      return {
+        costUsd: 0,
+        error: error instanceof Error ? error : new Error(String(error)),
+      }
     }
+  }
+
+  private findingWithReportedCost(finding: RawFinding, costUsd: number): RawFinding {
+    const descriptors: Record<string, PropertyDescriptor> =
+      Object.getOwnPropertyDescriptors(finding)
+    delete descriptors.costUsd
+    return Object.defineProperties(
+      {},
+      {
+        ...descriptors,
+        costUsd: { value: costUsd, enumerable: true, writable: true, configurable: true },
+      }
+    ) as RawFinding
+  }
+
+  private reportedCost(finding: RawFinding | null, source: MinimalSource<TSubject>): number {
+    const captured = this.captureReportedCost(finding)
+    if (captured.error) this.recordReportError(source, captured.error)
+    return captured.costUsd
+  }
+
+  private recordReportError(source: MinimalSource<TSubject>, error: Error): void {
+    this.telemetry.recordError(error, { source: source.name, operation: "reported_cost" })
   }
 
   /**
@@ -290,6 +316,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reportedCostUsd: bigint
     reservedCostUsd: bigint
   }> {
     const availableSources = phaseGroup.sources.filter((s) => s.isAvailable())
@@ -299,6 +326,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         sourcesAttempted: 0,
         sourcesSucceeded: 0,
         costUsd: 0,
+        reportedCostUsd: 0n,
         reservedCostUsd: 0n,
       }
     }
@@ -320,12 +348,13 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     )
     this.recordSkippedSources(skipped, phaseGroup.phase)
     if (dispatched.length === 0) {
-      if (remainingBudgetUsd !== undefined) this.recordReservation(phaseGroup.phase, 0n, 0)
+      if (remainingBudgetUsd !== undefined) this.recordReservation(phaseGroup.phase, 0n, 0n)
       return {
         findings: [],
         sourcesAttempted: 0,
         sourcesSucceeded: 0,
         costUsd: 0,
+        reportedCostUsd: 0n,
         reservedCostUsd: 0n,
       }
     }
@@ -361,12 +390,12 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     })
   }
 
-  private recordReservation(phase: number, reservedCostUsd: bigint, reportedCostUsd: number): void {
+  private recordReservation(phase: number, reservedCostUsd: bigint, reportedCostUsd: bigint): void {
     this.telemetry.recordEvent("source.phase_reservation", {
       phase,
-      reservedCostUsd: reservationUsd(reservedCostUsd),
-      reportedCostUsd,
-      committedBudgetUsd: reservationUsd(reservedCostUsd),
+      reservedCostUsd: reservationEventValue(reservedCostUsd),
+      reportedCostUsd: reservationEventValue(reportedCostUsd),
+      committedBudgetUsd: reservationEventValue(reservedCostUsd),
     })
   }
 
@@ -385,6 +414,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reportedCostUsd: bigint
     reservedCostUsd: bigint
   }> {
     const timeoutSignal = AbortSignal.timeout(120_000)
@@ -401,12 +431,18 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       })
     )
 
-    const reports = results.map((result, index) =>
-      this.reportedCost(
-        result.status === "fulfilled" ? result.value : null,
-        availableSources[index]!
+    const reports: number[] = []
+    const reportErrors: { source: MinimalSource<TSubject>; error: Error }[] = []
+    for (let i = 0; i < results.length; i++) {
+      const captured = this.captureReportedCost(
+        results[i]!.status === "fulfilled"
+          ? ((results[i] as PromiseFulfilledResult<unknown>).value as RawFinding | null)
+          : null
       )
-    )
+      reports.push(captured.costUsd)
+      if (captured.error) reportErrors.push({ source: availableSources[i]!, error: captured.error })
+    }
+    for (const { source, error } of reportErrors) this.recordReportError(source, error)
     const findings: ScoredFinding[] = []
     let costUsd = 0
     let sourcesSucceeded = 0
@@ -446,7 +482,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         costUsd += reports[i]!
         sourcesSucceeded++
         findings.push({
-          ...finding,
+          ...this.findingWithReportedCost(finding, reports[i]!),
           sourceType: source.type,
           sourceName: source.name,
           reliabilityTier: source.reliabilityTier,
@@ -455,12 +491,18 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
     }
 
-    if (reservations) this.recordReservation(phase, reservedCostUsd, costUsd)
+    if (reservations)
+      this.recordReservation(
+        phase,
+        reservedCostUsd,
+        reports.reduce((sum, report) => sum + reservationUnits(report), 0n)
+      )
     return {
       findings,
       sourcesAttempted: availableSources.length,
       sourcesSucceeded,
       costUsd,
+      reportedCostUsd: reports.reduce((sum, report) => sum + reservationUnits(report), 0n),
       reservedCostUsd,
     }
   }
@@ -481,6 +523,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     sourcesAttempted: number
     sourcesSucceeded: number
     costUsd: number
+    reportedCostUsd: bigint
     reservedCostUsd: bigint
   }> {
     const timeoutSignal = AbortSignal.timeout(120_000)
@@ -491,6 +534,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     let sourcesAttempted = 0
     let sourcesSucceeded = 0
     let reservedCostUsd = 0n
+    let reportedCostUnits = 0n
 
     for (const source of availableSources) {
       if (phaseSignal.aborted) break
@@ -512,7 +556,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         // Commit only once lookup is about to run, retaining even synchronous failures.
         const lookup = source.lookup
         if (typeof lookup !== "function") throw new Error("Source lookup is not callable")
-        reservedCostUsd += reservationUnits(estimate ?? 0)
+        if (remainingBudgetUsd !== undefined) reservedCostUsd += reservationUnits(estimate ?? 0)
         finding = await lookup.call(source, subject, phaseSignal)
       } catch (error) {
         // Source/hook errors are swallowed — consistent with concurrent path
@@ -537,13 +581,14 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
 
       if (finding) {
+        reportedCostUnits += reservationUnits(reportedCostUsd)
         // Keep the reservation, but charge higher known spend if reported.
         if (remainingBudgetUsd !== undefined && reportedCostUsd > (estimate ?? 0))
           reservedCostUsd += reservationUnits(reportedCostUsd) - reservationUnits(estimate ?? 0)
         costUsd += reportedCostUsd
         sourcesSucceeded++
         findings.push({
-          ...finding,
+          ...this.findingWithReportedCost(finding, reportedCostUsd),
           sourceType: source.type,
           sourceName: source.name,
           reliabilityTier: source.reliabilityTier,
@@ -553,12 +598,14 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       }
     }
 
-    if (remainingBudgetUsd !== undefined) this.recordReservation(phase, reservedCostUsd, costUsd)
+    if (remainingBudgetUsd !== undefined)
+      this.recordReservation(phase, reservedCostUsd, reportedCostUnits)
     return {
       findings,
       sourcesAttempted,
       sourcesSucceeded,
       costUsd,
+      reportedCostUsd: reservationUnits(costUsd),
       reservedCostUsd,
     }
   }
@@ -568,7 +615,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
    *
    * Returns a reason string if stopping should occur, or null to continue.
    */
-  private checkEarlyStop(allFindings: ScoredFinding[], totalCostUsd: number): string | null {
+  private checkEarlyStop(allFindings: ScoredFinding[], reportedCostUsd: bigint): string | null {
     const confidenceThreshold =
       this.config.confidenceThreshold ?? DEFAULT_CONFIG.confidenceThreshold
     const reliabilityThreshold =
@@ -587,12 +634,9 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
       return `${highQualityFamilies.size} high-quality source families met threshold of ${earlyStopThreshold}`
     }
 
-    if (
-      this.config.costLimits?.maxCostPerSubject &&
-      totalCostUsd >= this.config.costLimits.maxCostPerSubject
-    ) {
+    const limit = this.config.costLimits?.maxCostPerSubject
+    if (limit !== undefined && Number.isFinite(limit) && reservationUnits(limit) <= reportedCostUsd)
       return "cost_limit"
-    }
 
     return null
   }

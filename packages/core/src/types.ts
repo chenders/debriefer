@@ -162,7 +162,12 @@ export interface MinimalSource<TSubject extends ResearchSubject> {
   readonly reliabilityScore: number
   /** Whether this source is free to query */
   readonly isFree: boolean
-  /** Estimated cost per query in USD */
+  /**
+   * Estimated cost per query in USD, used to reserve budget before dispatch.
+   * Bounded runs require a finite nonnegative value for paid sources; an
+   * unusable estimate is skipped rather than treated as free. The estimate is
+   * a declared worst case, not a verified billing ceiling.
+   */
   readonly estimatedCostPerQuery: number
   /** Domain for rate limiting coordination (e.g., "en.wikipedia.org") */
   readonly domain: string
@@ -260,7 +265,11 @@ export interface ResearchConfig {
   earlyStopThreshold?: number
   /** Cost limits to prevent runaway spending */
   costLimits?: {
-    /** Maximum cost per subject in USD — stops processing that subject */
+    /**
+     * Maximum cost per subject in USD. A finite limit enables pre-dispatch
+     * reservations from source estimates; omitted or `Infinity` disables them.
+     * Early stopping compares exact reported costs to this same limit.
+     */
     maxCostPerSubject?: number
     /** Maximum total cost for the entire batch in USD — stops the batch */
     maxTotalCost?: number

@@ -15,3 +15,10 @@ export function reservationUnits(value: number): bigint {
 export function reservationUsd(units: bigint): number {
   return Number(`${units}e-${DECIMAL_PLACES}`)
 }
+
+/** Event-safe amount: exact decimal string only when the numeric form overflows. */
+export function reservationEventValue(units: bigint): number | string {
+  return units > reservationUnits(Number.MAX_VALUE)
+    ? `${units}e-${DECIMAL_PLACES}`
+    : reservationUsd(units)
+}

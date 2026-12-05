@@ -19,6 +19,19 @@ Reported total cost remains distinct from reservations. Telemetry records skippe
 sources and committed phase amounts. No public source interface or dependency is
 added.
 
+## Review boundary
+
+In scope: ordinary source objects (plain data properties) and observational
+lifecycle/telemetry callbacks that do not mutate other sources' findings or
+reports. Cost and quote values are captured once and never reread.
+
+Out of scope: throwing/side-effecting accessors or callable overrides, callbacks
+that mutate another source's result, and replacing already-admitted same-phase
+candidates when a later lookup does not run. These mechanisms are not claimed to
+be handled. Consider them in a separate change if required by supported usage.
+`Number.MAX_VALUE` aggregates are reported as exact decimal strings in telemetry;
+the public numeric result type is unchanged.
+
 ## Limits
 
 Declared estimates are not verified billing ceilings. Actual source charges may

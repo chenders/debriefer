@@ -639,6 +639,27 @@ describe("ResearchOrchestrator", () => {
 
     describe("per-subject estimated dispatch bound", () => {
       it.each([false, true])(
+        "keeps scored cost consistent after own completion hook mutation (sequential=%s)",
+        async (sequential) => {
+          const finding = makeFinding({ costUsd: 0.02 })
+          const source = createMockSource({ isFree: false, estimatedCostPerQuery: 0.01, finding })
+          const result = await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source]), sequential }],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject(), {
+            hooks: {
+              onSourceComplete: (_subject, _name, raw) => {
+                if (raw) raw.costUsd = 0
+              },
+            },
+          })
+          expect(result.findings[0]!.costUsd).toBe(0.02)
+          expect(result.totalCostUsd).toBe(0.03)
+        }
+      )
+
+      it.each([false, true])(
         "emits zero commitment for all-skipped phases (sequential=%s)",
         async (sequential) => {
           const recordEvent = vi.fn()
@@ -677,6 +698,68 @@ describe("ResearchOrchestrator", () => {
         )
         expect(source.lookup).toHaveBeenCalledTimes(1)
       })
+
+      it("keeps the validated cost when a scored finding has a throwing getter", async () => {
+        const finding = makeFinding({ costUsd: undefined as unknown as number })
+        let reads = 0
+        Object.defineProperty(finding, "costUsd", {
+          enumerable: true,
+          get: () => {
+            reads++
+            return 0.01
+          },
+        })
+        const source = createMockSource({ isFree: false, estimatedCostPerQuery: 0.01, finding })
+        const result = await new ResearchOrchestrator(
+          [makePhase(1, [source])],
+          createMockSynthesizer(),
+          {
+            costLimits: { maxCostPerSubject: 0.03 },
+          }
+        ).debrief(makeSubject())
+        expect(reads).toBe(1)
+        expect(result.findings[0]!.costUsd).toBe(0.01)
+      })
+
+      it("does not stop before an exact reported-cost limit beyond floating rounding", async () => {
+        const first = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.1,
+          finding: makeFinding({ costUsd: 0.1 }),
+        })
+        const second = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.2,
+          finding: makeFinding({ costUsd: 0.2 }),
+        })
+        const later = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 4e-17,
+          finding: null,
+        })
+        const result = await new ResearchOrchestrator(
+          [makePhase(1, [first, second]), makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.30000000000000004 } }
+        ).debrief(makeSubject())
+        expect(later.lookup).toHaveBeenCalledTimes(1)
+        expect(result.totalCostUsd).toBe(0.31000000000000005)
+      })
+
+      it.each([false, true])(
+        "treats a missing cost as invalid without a non-finite ledger (sequential=%s)",
+        async (sequential) => {
+          const finding = makeFinding({ costUsd: undefined as unknown as number })
+          const source = createMockSource({ isFree: false, estimatedCostPerQuery: 0.01, finding })
+          const result = await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source]), sequential }],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject())
+          expect(Number.isFinite(result.totalCostUsd)).toBe(true)
+          expect(result.findings[0]!.costUsd).toBe(0)
+        }
+      )
 
       it.each([false, true])(
         "uses exact decimal sums across phases (sequential=%s)",
