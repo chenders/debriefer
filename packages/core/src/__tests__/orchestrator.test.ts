@@ -639,6 +639,162 @@ describe("ResearchOrchestrator", () => {
 
     describe("per-subject estimated dispatch bound", () => {
       it.each([false, true])(
+        "emits zero commitment for all-skipped phases (sequential=%s)",
+        async (sequential) => {
+          const recordEvent = vi.fn()
+          const source = createMockSource({ isFree: false, estimatedCostPerQuery: 1 })
+          await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source]), sequential }],
+            createMockSynthesizer(),
+            {
+              costLimits: { maxCostPerSubject: 0 },
+              telemetry: {
+                recordEvent,
+                recordError: vi.fn(),
+                startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+              },
+            }
+          ).debrief(makeSubject())
+          expect(recordEvent).toHaveBeenCalledWith("source.phase_reservation", {
+            phase: 1,
+            reservedCostUsd: 0,
+            committedBudgetUsd: 0,
+            reportedCostUsd: 0,
+          })
+        }
+      )
+
+      it("preserves unlimited concurrent dispatch when availability aborts the signal", async () => {
+        const controller = new AbortController()
+        const source = createMockSource({ finding: null })
+        source.isAvailable = vi.fn(() => {
+          controller.abort()
+          return true
+        })
+        await new ResearchOrchestrator([makePhase(1, [source])], createMockSynthesizer()).debrief(
+          makeSubject(),
+          { signal: controller.signal }
+        )
+        expect(source.lookup).toHaveBeenCalledTimes(1)
+      })
+
+      it.each([false, true])(
+        "uses exact decimal sums across phases (sequential=%s)",
+        async (sequential) => {
+          for (const quotes of [
+            [0.5, 0.5000000000000004],
+            [0.5, 0.49999999999999994, 6e-17],
+          ]) {
+            const sources = quotes.map((estimate) =>
+              createMockSource({ isFree: false, estimatedCostPerQuery: estimate, finding: null })
+            )
+            await new ResearchOrchestrator(
+              sources.map((source, i) => ({ ...makePhase(i, [source]), sequential })),
+              createMockSynthesizer(),
+              { costLimits: { maxCostPerSubject: 1 } }
+            ).debrief(makeSubject())
+            expect(sources[0]!.lookup).toHaveBeenCalledTimes(1)
+            if (sources.length === 2) expect(sources[1]!.lookup).not.toHaveBeenCalled()
+            else for (const source of sources) expect(source.lookup).toHaveBeenCalledTimes(1)
+          }
+        }
+      )
+
+      it("snapshots every concurrent report before any completion hook", async () => {
+        const shared = makeFinding({ costUsd: 0.02 })
+        const first = createMockSource({
+          name: "first",
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          finding: makeFinding({ costUsd: 0.02 }),
+        })
+        const second = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          finding: shared,
+        })
+        const later = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.01,
+          finding: null,
+        })
+        const result = await new ResearchOrchestrator(
+          [makePhase(1, [first, second]), makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.04 } }
+        ).debrief(makeSubject(), {
+          hooks: {
+            onSourceComplete: (_subject, name) => {
+              if (name === "first") shared.costUsd = 0
+            },
+          },
+        })
+        expect(later.lookup).not.toHaveBeenCalled()
+        expect(result.totalCostUsd).toBe(0.05)
+      })
+
+      it.each([false, true])(
+        "skips throwing quote and lookup getters without committing (sequential=%s)",
+        async (sequential) => {
+          const badQuote = createMockSource({ isFree: false })
+          Object.defineProperty(badQuote, "estimatedCostPerQuery", {
+            get: () => {
+              throw new Error("quote")
+            },
+          })
+          const badLookup = createMockSource({ isFree: false, estimatedCostPerQuery: 0.02 })
+          Object.defineProperty(badLookup, "lookup", {
+            get: () => {
+              throw new Error("lookup")
+            },
+          })
+          const later = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            finding: null,
+          })
+          await new ResearchOrchestrator(
+            [{ ...makePhase(1, [badQuote, badLookup]), sequential }, makePhase(2, [later])],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject())
+          expect(later.lookup).toHaveBeenCalledTimes(1)
+        }
+      )
+
+      it.each([false, true])(
+        "rejects malformed reported costs from ledger and telemetry (sequential=%s)",
+        async (sequential) => {
+          for (const costUsd of [NaN, Infinity, -1]) {
+            const recordEvent = vi.fn()
+            const source = createMockSource({
+              isFree: false,
+              estimatedCostPerQuery: 0.01,
+              finding: makeFinding({ costUsd }),
+            })
+            await new ResearchOrchestrator(
+              [{ ...makePhase(1, [source]), sequential }],
+              createMockSynthesizer(),
+              {
+                costLimits: { maxCostPerSubject: 0.03 },
+                telemetry: {
+                  recordEvent,
+                  recordError: vi.fn(),
+                  startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+                },
+              }
+            ).debrief(makeSubject())
+            expect(recordEvent).toHaveBeenCalledWith("source.phase_reservation", {
+              phase: 1,
+              reservedCostUsd: 0.01,
+              committedBudgetUsd: 0.01,
+              reportedCostUsd: 0,
+            })
+          }
+        }
+      )
+
+      it.each([false, true])(
         "does not commit a quote when attempt hook throws (sequential=%s)",
         async (sequential) => {
           const first = createMockSource({
