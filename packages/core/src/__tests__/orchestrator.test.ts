@@ -638,6 +638,127 @@ describe("ResearchOrchestrator", () => {
     })
 
     describe("per-subject estimated dispatch bound", () => {
+      it.each([false, true])(
+        "admits decimal exact fits across phases (sequential=%s)",
+        async (sequential) => {
+          const first = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            finding: null,
+          })
+          const later = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.01,
+            finding: null,
+          })
+          await new ResearchOrchestrator(
+            [
+              { ...makePhase(1, [first]), sequential },
+              { ...makePhase(2, [later]), sequential },
+            ],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject())
+          expect(first.lookup).toHaveBeenCalledTimes(1)
+          expect(later.lookup).toHaveBeenCalledTimes(1)
+        }
+      )
+
+      it.each([false, true])(
+        "admits same-phase decimal fits but rejects real excess (sequential=%s)",
+        async (sequential) => {
+          const sources = [0.005, 0.003, 0.005, 0.000000001].map((estimate) =>
+            createMockSource({ isFree: false, estimatedCostPerQuery: estimate, finding: null })
+          )
+          await new ResearchOrchestrator(
+            [{ ...makePhase(1, sources), sequential }],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.013 } }
+          ).debrief(makeSubject())
+          for (const source of sources.slice(0, 3)) expect(source.lookup).toHaveBeenCalledTimes(1)
+          expect(sources[3]!.lookup).not.toHaveBeenCalled()
+        }
+      )
+
+      it("retains the concurrent admission quote when lookup changes its estimate", async () => {
+        let quote = 0.02
+        const first = createMockSource({
+          isFree: false,
+          finding: null,
+          onLookup: () => {
+            quote = 0.005
+          },
+        })
+        const getEstimate = vi.fn(() => quote)
+        Object.defineProperty(first, "estimatedCostPerQuery", { get: getEstimate })
+        const later = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.02,
+          finding: null,
+        })
+        await new ResearchOrchestrator(
+          [makePhase(1, [first]), makePhase(2, [later])],
+          createMockSynthesizer(),
+          { costLimits: { maxCostPerSubject: 0.03 } }
+        ).debrief(makeSubject())
+        expect(first.lookup).toHaveBeenCalledTimes(1)
+        expect(getEstimate).toHaveBeenCalledTimes(1)
+        expect(later.lookup).not.toHaveBeenCalled()
+      })
+
+      it.each([false, true])(
+        "does not poison reservations with NaN reported cost (sequential=%s)",
+        async (sequential) => {
+          const first = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.01,
+            finding: makeFinding({ costUsd: Number.NaN }),
+          })
+          const later = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.01,
+            finding: null,
+          })
+          await new ResearchOrchestrator(
+            [
+              { ...makePhase(1, [first]), sequential },
+              { ...makePhase(2, [later]), sequential },
+            ],
+            createMockSynthesizer(),
+            { costLimits: { maxCostPerSubject: 0.03 } }
+          ).debrief(makeSubject())
+          expect(later.lookup).toHaveBeenCalledTimes(1)
+        }
+      )
+
+      it.each([false, true])(
+        "does not read estimates or emit reservations for unlimited runs (sequential=%s)",
+        async (sequential) => {
+          const source = createMockSource({ isFree: false, finding: null })
+          const getEstimate = vi.fn(() => {
+            throw new Error("Unlimited dispatch must not read estimates")
+          })
+          Object.defineProperty(source, "estimatedCostPerQuery", { get: getEstimate })
+          const recordEvent = vi.fn()
+          await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source]), sequential }],
+            createMockSynthesizer(),
+            {
+              telemetry: {
+                recordEvent,
+                recordError: vi.fn(),
+                startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+              },
+            }
+          ).debrief(makeSubject())
+          expect(source.lookup).toHaveBeenCalledTimes(1)
+          expect(getEstimate).not.toHaveBeenCalled()
+          expect(recordEvent.mock.calls.some(([name]) => name === "source.phase_reservation")).toBe(
+            false
+          )
+        }
+      )
+
       it("dispatches only sources affordable within the remaining budget", async () => {
         const calls: string[] = []
         const paid = (name: string) =>
