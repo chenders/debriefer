@@ -108,7 +108,7 @@ export interface AIDefaults {
  * ```
  */
 export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
-  const { researchGoal, telemetry, fallbackToHeuristics = true } = options
+  const { researchGoal, telemetry, model, fallbackToHeuristics = true } = options
   // A custom client bypasses environment policy entirely. Partial policy remains an
   // error when constructing a client, never permission to silently switch providers.
   const client =
@@ -135,8 +135,8 @@ export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
     }
   }
 
-  const callbackClient: AIClient = options.model
-    ? { complete: (request) => client.complete({ ...request, model: options.model }) }
+  const callbackClient: AIClient = model
+    ? { complete: (request) => client.complete({ ...request, model }) }
     : client
   const commonOptions = { client: callbackClient, researchGoal, telemetry, fallbackToHeuristics }
 

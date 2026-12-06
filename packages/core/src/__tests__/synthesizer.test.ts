@@ -33,6 +33,12 @@ describe("stripMarkdownCodeFences", () => {
     expect(stripMarkdownCodeFences(input)).toBe('{"key": "value"}')
   })
 
+  it.each(["```\n1\n/10", "```\nfalse\nmaybe", '```json\n{"key": "value"}\nnot-a-fence'])(
+    "preserves unterminated fences: %s",
+    (input) => {
+      expect(stripMarkdownCodeFences(input)).toBe(input)
+    }
+  )
   it("passes through plain text unchanged", () => {
     const input = '{"key": "value"}'
     expect(stripMarkdownCodeFences(input)).toBe('{"key": "value"}')

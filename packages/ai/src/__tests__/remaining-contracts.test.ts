@@ -24,6 +24,8 @@ it.each([
   { text: "unknown", fallback: true, expected: true },
   { text: "unknown", fallback: false, expected: false },
   { text: "false (60%)", fallback: true, expected: true },
+  { text: "```\nfalse\nmaybe", fallback: true, expected: true },
+  { text: "```\nfalse\n```", fallback: true, expected: false },
 ])(
   "distinguishes invalid person output from a negative answer: %j",
   async ({ text, fallback, expected }) => {
@@ -35,7 +37,7 @@ it.each([
     })
     expect(await validate("Article", { id: "1", name: "Example" })).toBe(expected)
     expect(telemetry.recordEvent).toHaveBeenCalledTimes(
-      ["unknown", "false (60%)"].includes(text) ? 1 : 0
+      ["unknown", "false (60%)", "```\nfalse\nmaybe"].includes(text) ? 1 : 0
     )
   }
 )
@@ -49,6 +51,45 @@ it("uses fallback for a malformed successful confidence scalar", async () => {
   expect(
     await createAIDefaults({ client }).confidenceScorer("Article", { id: "1", name: "Example" })
   ).toBe(0.5)
+})
+it.each([
+  { text: "```\n1\n/10", expected: 0.5 },
+  { text: "```\n1\n```", expected: 1 },
+])("validates fenced confidence responses: %j", async ({ text, expected }) => {
+  const client = {
+    complete: vi.fn().mockResolvedValue({ text, usage: { inputTokens: 1, outputTokens: 1 } }),
+  }
+  expect(
+    await createAIDefaults({ client }).confidenceScorer("Article", { id: "1", name: "Example" })
+  ).toBe(expected)
+})
+it.each([
+  { text: "```json\n{}\nnot-a-fence", valid: false },
+  { text: "```json\n{}\n```", valid: true },
+])("requires complete synthesis fences: %j", async ({ text, valid }) => {
+  const synth = new ClientSynthesizer({
+    client: { complete: async () => ({ text, usage: { inputTokens: 1, outputTokens: 1 } }) },
+    promptBuilder: () => ({ system: "s", user: "u" }),
+    responseParser: (data: unknown) => data,
+    defaultModel: "example",
+  })
+  const result = synth.synthesize({ id: "1", name: "Example" }, [])
+  if (valid) expect((await result).data).toEqual({})
+  else await expect(result).rejects.toThrow("Invalid AI synthesis response")
+})
+it("captures the callback model override", async () => {
+  const client = {
+    complete: vi
+      .fn()
+      .mockResolvedValue({ text: "0.5", usage: { inputTokens: 1, outputTokens: 1 } }),
+  }
+  const options = { client, model: "openrouter/auto" }
+  const ai = createAIDefaults(options)
+  options.model = "pinned-model"
+  await ai.confidenceScorer("Article", { id: "1", name: "Example" })
+  expect(client.complete).toHaveBeenCalledWith(
+    expect.objectContaining({ model: "openrouter/auto" })
+  )
 })
 it("snapshots caller-owned rates and exclusions", async () => {
   const prices = { input: 1, output: 2 }
