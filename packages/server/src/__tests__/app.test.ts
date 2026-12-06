@@ -43,6 +43,7 @@ vi.mock("@debriefer/ai", async (importOriginal) => ({
 }))
 
 import { createApp } from "../app.js"
+import { ClaudeSynthesizer } from "@debriefer/ai"
 import type { ServerConfig } from "../config.js"
 
 const testConfig: ServerConfig = {
@@ -73,6 +74,17 @@ describe("createApp — health", () => {
     expect(res.text).not.toContain("example-private")
   })
 
+  it("uses one startup configuration snapshot for health and synthesis", async () => {
+    const ai = { provider: "anthropic" as const, anthropicApiKey: "example" }
+    const app = createApp({ ...testConfig, ai })
+    ai.anthropicApiKey = "example\ninvalid"
+    vi.mocked(ClaudeSynthesizer).mockClear()
+    const health = await request(app).get("/api/health?capabilities=1")
+    expect(health.body.ai.synthesisAvailable).toBe(true)
+    const result = await request(app).post("/api/debrief").send({ name: "Test" })
+    expect(result.status).toBe(200)
+    expect(ClaudeSynthesizer).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "example" }))
+  })
   it("GET /api/health returns 200", async () => {
     const app = createApp(testConfig)
     const res = await request(app).get("/api/health")

@@ -20,7 +20,19 @@ import { createDebriefRouter } from "./routes/debrief.js"
  * then wires up CORS, JSON parsing, auth, API routes, and a 404 fallback.
  */
 export function createApp(config?: ServerConfig): express.Express {
-  const resolvedConfig = config ?? loadConfig()
+  const suppliedConfig = config ?? loadConfig()
+  const resolvedConfig: ServerConfig = {
+    ...suppliedConfig,
+    apiKeys: [...suppliedConfig.apiKeys],
+    ai: suppliedConfig.ai
+      ? {
+          ...suppliedConfig.ai,
+          ...(suppliedConfig.ai.openrouterExcludedModels
+            ? { openrouterExcludedModels: [...suppliedConfig.ai.openrouterExcludedModels] }
+            : {}),
+        }
+      : undefined,
+  }
   const app = express()
 
   // Global middleware

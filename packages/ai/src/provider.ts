@@ -95,7 +95,18 @@ export function createAIClient(
   if (provider === "off") return undefined
   let primary: AIClient
   if (provider === "anthropic") {
-    if (!config.anthropicApiKey) throw new Error("Anthropic requires ANTHROPIC_API_KEY")
+    if (!config.anthropicApiKey?.trim()) throw new Error("Anthropic requires ANTHROPIC_API_KEY")
+    try {
+      if (
+        [...config.anthropicApiKey].some(
+          (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        )
+      )
+        throw new Error("Invalid header")
+      new Headers({ "X-Api-Key": config.anthropicApiKey })
+    } catch {
+      throw new Error("Invalid AI request headers")
+    }
     primary = new HaikuClient({ apiKey: config.anthropicApiKey })
   } else if (provider === "openrouter") {
     primary = openRouterClient(config)

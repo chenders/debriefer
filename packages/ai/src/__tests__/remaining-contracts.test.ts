@@ -3,6 +3,7 @@ import { createAIClient } from "../provider.js"
 import { OpenAICompatibleClient } from "../openai-client.js"
 import { ClientSynthesizer } from "../client-synthesizer.js"
 import { createAIDefaults } from "../index.js"
+import { createAIPersonValidator } from "../person-validator.js"
 
 const request = { system: "system", user: "user", model: "lan-alias" }
 const config = {
@@ -17,6 +18,24 @@ const raw = {
 }
 const response = () => new Response(JSON.stringify(raw))
 afterEach(() => vi.unstubAllGlobals())
+it.each([
+  { text: "false", fallback: true, expected: false },
+  { text: "true", fallback: false, expected: true },
+  { text: "unknown", fallback: true, expected: true },
+  { text: "unknown", fallback: false, expected: false },
+])(
+  "distinguishes invalid person output from a negative answer: %j",
+  async ({ text, fallback, expected }) => {
+    const telemetry = { recordEvent: vi.fn(), recordError: vi.fn(), startSpan: vi.fn() }
+    const validate = createAIPersonValidator({
+      client: { complete: async () => ({ text, usage: { inputTokens: 1, outputTokens: 1 } }) },
+      telemetry,
+      fallbackToHeuristics: fallback,
+    })
+    expect(await validate("Article", { id: "1", name: "Example" })).toBe(expected)
+    expect(telemetry.recordEvent).toHaveBeenCalledTimes(text === "unknown" ? 1 : 0)
+  }
+)
 
 it("rejects malformed credentials before any network or fallback", () => {
   const fetch = vi.fn()
@@ -142,6 +161,10 @@ it.each(["normal", "throws", "rejects"])(
     expect(await ai.sectionFilter(sections, marker)).toEqual(sections)
     expect(await ai.linkSelector(links, subject)).toEqual(links)
     expect(JSON.stringify(telemetry.recordEvent.mock.calls)).not.toContain(marker)
+    const malformed = { complete: vi.fn().mockResolvedValue({ text: "unknown" }) }
+    expect(
+      await createAIDefaults({ client: malformed, telemetry }).personValidator(marker, subject)
+    ).toBe(true)
     const throwing = { complete: vi.fn().mockRejectedValue(new Error(marker)) }
     expect(
       await createAIDefaults({ client: throwing, telemetry }).personValidator(marker, subject)

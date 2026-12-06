@@ -62,7 +62,9 @@ export function createAIPersonValidator(options: {
         .trim()
         .toLowerCase()
         .replace(/[^a-z]/g, "")
-      return answer === "true" || answer === "yes"
+      if (answer === "true" || answer === "yes") return true
+      if (answer === "false" || answer === "no") return false
+      throw new Error("Invalid AI person answer")
     } catch {
       recordAIEvent(telemetry, "ai.call_failed", {
         callback: "personValidator",

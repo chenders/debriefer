@@ -60,6 +60,15 @@ it.each(["\nexample", "example\u000bvalue"])(
     expect(fetch).not.toHaveBeenCalled()
   }
 )
+it.each([" ", "\nexample", "example\u000bvalue", "example😀"])(
+  "rejects malformed Anthropic keys before SDK requests: %j",
+  (key) => {
+    const fetch = vi.fn()
+    vi.stubGlobal("fetch", fetch)
+    expect(() => createAIClient({ provider: "anthropic", anthropicApiKey: key })).toThrow()
+    expect(fetch).not.toHaveBeenCalled()
+  }
+)
 it("aligns library Anthropic default with its client", () => {
   expect(defaultAIModel({ provider: "anthropic" })).toBe("claude-haiku-4-5-20251001")
 })
