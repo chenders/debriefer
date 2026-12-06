@@ -35,7 +35,7 @@ import { SourceRateLimiter } from "./rate-limiter.js"
 import { BatchCostTracker } from "./cost-tracker.js"
 import { ParallelBatchRunner } from "./batch-runner.js"
 import { NoopTelemetry } from "./telemetry/noop.js"
-import { reservationUnits, reservationEventValue } from "./reservation.js"
+import { reservationUnits, reservationUsd, reservationEventValue } from "./reservation.js"
 
 const DEFAULT_CONFIG = {
   concurrency: 5,
@@ -144,7 +144,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         if (earlyStopReason === "cost_limit") {
           hooks?.onCostLimitReached?.(
             subject,
-            totalCostUsd,
+            reservationUsd(reportedCostUsd),
             this.config.costLimits!.maxCostPerSubject!
           )
         }
@@ -383,7 +383,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     phase: number,
     estimate: number | undefined
   ): void {
-    this.telemetry.recordEvent("source.skipped_budget", {
+    this.recordBudgetEvent("source.skipped_budget", {
       source: source.name,
       phase,
       estimatedCostUsd: estimate,
@@ -391,12 +391,28 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
   }
 
   private recordReservation(phase: number, reservedCostUsd: bigint, reportedCostUsd: bigint): void {
-    this.telemetry.recordEvent("source.phase_reservation", {
+    this.recordBudgetEvent("source.phase_reservation", {
       phase,
       reservedCostUsd: reservationEventValue(reservedCostUsd),
       reportedCostUsd: reservationEventValue(reportedCostUsd),
       committedBudgetUsd: reservationEventValue(reservedCostUsd),
     })
+  }
+
+  /** Budget observability must not discard completed work, even if reporting fails. */
+  private recordBudgetEvent(name: string, attributes: Record<string, unknown>): void {
+    try {
+      this.telemetry.recordEvent(name, attributes)
+    } catch (error) {
+      try {
+        this.telemetry.recordError(error instanceof Error ? error : new Error(String(error)), {
+          operation: "budget_telemetry",
+          event: name,
+        })
+      } catch {
+        // The reporting channel itself failed; preserve the result and accounting.
+      }
+    }
   }
 
   /**

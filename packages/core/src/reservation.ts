@@ -16,7 +16,7 @@ export function reservationUsd(units: bigint): number {
   return Number(`${units}e-${DECIMAL_PLACES}`)
 }
 
-/** Event-safe amount: exact decimal string only when the numeric form overflows. */
+/** Exact decimal string above Number.MAX_VALUE's decimal spelling; otherwise numeric. */
 export function reservationEventValue(units: bigint): number | string {
   return units > reservationUnits(Number.MAX_VALUE)
     ? `${units}e-${DECIMAL_PLACES}`

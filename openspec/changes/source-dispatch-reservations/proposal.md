@@ -29,8 +29,9 @@ Out of scope: throwing/side-effecting accessors or callable overrides, callbacks
 that mutate another source's result, and replacing already-admitted same-phase
 candidates when a later lookup does not run. These mechanisms are not claimed to
 be handled. Consider them in a separate change if required by supported usage.
-`Number.MAX_VALUE` aggregates are reported as exact decimal strings in telemetry;
-the public numeric result type is unchanged.
+Aggregates strictly above the decimal spelling of `Number.MAX_VALUE` are exact
+decimal strings in telemetry; exactly that threshold remains numeric. The public
+numeric result type is unchanged.
 
 ## Limits
 

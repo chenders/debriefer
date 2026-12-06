@@ -20,5 +20,8 @@ describe("decimal reservations", () => {
     const overflow = reservationUnits(Number.MAX_VALUE) * 2n
     expect(reservationEventValue(overflow)).toBe(`${overflow}e-324`)
     expect(reservationEventValue(reservationUnits(0.25))).toBe(0.25)
+    const atThreshold = reservationUnits(Number.MAX_VALUE)
+    expect(reservationEventValue(atThreshold)).toBe(Number.MAX_VALUE)
+    expect(reservationEventValue(atThreshold + 1n)).toBe(`${atThreshold + 1n}e-324`)
   })
 })

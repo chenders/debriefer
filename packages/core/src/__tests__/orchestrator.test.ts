@@ -639,6 +639,62 @@ describe("ResearchOrchestrator", () => {
 
     describe("per-subject estimated dispatch bound", () => {
       it.each([false, true])(
+        "preserves paid results when budget telemetry fails (sequential=%s)",
+        async (sequential) => {
+          const source = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            finding: makeFinding({ costUsd: 0.02 }),
+          })
+          const skipped = createMockSource({ isFree: false, estimatedCostPerQuery: 1 })
+          const recordError = vi.fn(() => {
+            throw new Error("reporter unavailable")
+          })
+          const result = await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source, skipped]), sequential }],
+            createMockSynthesizer(),
+            {
+              costLimits: { maxCostPerSubject: 0.03 },
+              telemetry: {
+                recordEvent: vi.fn(() => {
+                  throw new Error("event unavailable")
+                }),
+                recordError,
+                startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+              },
+            }
+          ).debrief(makeSubject())
+          expect(result.findings).toHaveLength(1)
+          expect(result.findings[0]!.costUsd).toBe(0.02)
+          expect(result.totalCostUsd).toBe(0.03)
+          expect(skipped.lookup).not.toHaveBeenCalled()
+          expect(recordError).toHaveBeenCalledWith(
+            expect.any(Error),
+            expect.objectContaining({ operation: "budget_telemetry" })
+          )
+        }
+      )
+
+      it("reports the exact-hit ledger value to the cost-limit hook", async () => {
+        const first = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.3,
+          finding: makeFinding({ costUsd: 0.3 }),
+        })
+        const second = createMockSource({
+          isFree: false,
+          estimatedCostPerQuery: 0.6,
+          finding: makeFinding({ costUsd: 0.6 }),
+        })
+        const onCostLimitReached = vi.fn()
+        const subject = makeSubject()
+        await new ResearchOrchestrator([makePhase(1, [first, second])], createMockSynthesizer(), {
+          costLimits: { maxCostPerSubject: 0.9 },
+        }).debrief(subject, { hooks: { onCostLimitReached } })
+        expect(onCostLimitReached).toHaveBeenCalledWith(subject, 0.9, 0.9)
+      })
+
+      it.each([false, true])(
         "keeps scored cost consistent after own completion hook mutation (sequential=%s)",
         async (sequential) => {
           const finding = makeFinding({ costUsd: 0.02 })

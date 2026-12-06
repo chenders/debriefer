@@ -290,6 +290,9 @@ debriefer/
 - Commit reservations only for invoked lookups, including failed calls. Test hook
   failures, exact decimal fits, exhausted budgets and malformed reports in both
   concurrent and sequential modes. Unlimited runs must not apply reservation logic.
+- New budget telemetry must be best-effort: test throwing event and error reporters
+  after successful lookup, preserving findings and accounting. Cost-limit hooks
+  must use the same exact ledger as the comparison, not a separately rounded sum.
 
 ### Monorepo Rules
 
