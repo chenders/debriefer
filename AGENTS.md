@@ -281,6 +281,21 @@ debriefer/
 └── .pi/            # Pi-specific: hook-bypass guard extension
 ```
 
+### Reservation accounting regression rules
+
+- Snapshot source quotes at admission and all phase reports before mutable hooks;
+  telemetry must use the evaluated snapshot, never reread getters. Validate reports
+  and isolate throwing getters. Use exact decimal reservation arithmetic, not a
+  floating tolerance that can authorize real overspend.
+- Commit reservations only for invoked lookups, including failed calls. Test hook
+  failures, exact decimal fits, exhausted budgets and malformed reports in both
+  concurrent and sequential modes. Unlimited runs must not apply reservation logic.
+- All new budget telemetry, including malformed-report diagnostics, must be
+  best-effort. Test synchronous throws and asynchronous rejections from event and
+  error reporters, preserving findings/accounting and consuming rejections without
+  blocking dispatch. Cost-limit hooks must use the comparison's exact ledger,
+  not a separately rounded sum.
+
 ### Monorepo Rules
 
 - All packages use ESM (`"type": "module"`)
