@@ -18,6 +18,10 @@ export interface AICompletionRequest {
   user: string
   /** Maximum tokens in the response */
   maxTokens?: number
+  /** Optional per-call model override. */
+  model?: string
+  /** Optional caller cancellation; transports also enforce their own timeout. */
+  signal?: AbortSignal
 }
 
 /**
@@ -26,6 +30,11 @@ export interface AICompletionRequest {
 export interface AICompletionResponse {
   /** The text response from the model */
   text: string
+  /** Provider and actual response model, when reported by the transport. */
+  provider?: string
+  model?: string
+  /** Undefined means pricing is unknown, NOT free. */
+  costUsd?: number
   /** Token usage for cost tracking */
   usage: {
     inputTokens: number
@@ -57,7 +66,7 @@ export class HaikuClient implements AIClient {
 
   async complete(request: AICompletionRequest): Promise<AICompletionResponse> {
     const response = await this.client.messages.create({
-      model: this.model,
+      model: request.model ?? this.model,
       max_tokens: request.maxTokens ?? 1024,
       system: request.system,
       messages: [{ role: "user", content: request.user }],

@@ -9,7 +9,7 @@ import express from "express"
 import cors from "cors"
 import { loadConfig, type ServerConfig } from "./config.js"
 import { createAuthMiddleware } from "./middleware/auth.js"
-import { healthRouter } from "./routes/health.js"
+import { createHealthRouter } from "./routes/health.js"
 import { sourcesRouter } from "./routes/sources.js"
 import { createDebriefRouter } from "./routes/debrief.js"
 
@@ -29,7 +29,10 @@ export function createApp(config?: ServerConfig): express.Express {
   app.use(createAuthMiddleware(resolvedConfig.apiKeys))
 
   // API routes
-  app.use("/api", healthRouter)
+  app.use(
+    "/api",
+    createHealthRouter(resolvedConfig.ai ?? { anthropicApiKey: resolvedConfig.anthropicApiKey })
+  )
   app.use("/api", sourcesRouter)
   app.use("/api", createDebriefRouter(resolvedConfig))
 

@@ -1,0 +1,125 @@
+import type { AIClient, AICompletionRequest, AICompletionResponse } from "./ai-client.js"
+
+/** OpenAI-compatible chat completion transport; no SDK dependency required. */
+export interface OpenAIClientOptions {
+  baseUrl: string
+  apiKey: string
+  model: string
+  provider?: string
+  timeoutMs?: number
+  fetch?: typeof globalThis.fetch
+  /** Optional known pricing, in USD per million tokens. Omit for unknown pricing. */
+  prices?: { input: number; output: number }
+  /** OpenRouter auto-router exclusions; auto alone does not exclude Anthropic. */
+  excludedModels?: string[]
+  /** Provider-enforced price ceiling for guarded OpenRouter calls. */
+  maxPrice?: { prompt: number; completion: number; request: number }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+function tokenCount(value: unknown): number {
+  if (value === undefined) return 0
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error("Invalid completion token usage")
+  }
+  return value
+}
+
+export class AITransportError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean
+  ) {
+    super(message)
+  }
+}
+
+export class OpenAICompatibleClient implements AIClient {
+  constructor(private readonly options: OpenAIClientOptions) {
+    const url = new URL(options.baseUrl)
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new Error("AI base URL must be an HTTP(S) URL without credentials, query or fragment")
+    }
+    if (!options.apiKey || !options.model) throw new Error("AI key and model are required")
+  }
+
+  async complete(request: AICompletionRequest): Promise<AICompletionResponse> {
+    const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 30_000)
+    const response = await (this.options.fetch ?? globalThis.fetch)(
+      `${this.options.baseUrl.replace(/\/+$/, "")}/chat/completions`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.options.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: request.model ?? this.options.model,
+          messages: [
+            { role: "system", content: request.system },
+            { role: "user", content: request.user },
+          ],
+          max_tokens: request.maxTokens ?? 1024,
+          stream: false,
+          ...(this.options.excludedModels
+            ? { plugins: [{ id: "auto-router", excluded_models: this.options.excludedModels }] }
+            : {}),
+          ...(this.options.maxPrice
+            ? { provider: { max_price: this.options.maxPrice }, reasoning: { enabled: false } }
+            : {}),
+        }),
+        signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
+        // Never forward bearer credentials across redirects.
+        redirect: "error",
+      }
+    ).catch(() => {
+      throw new AITransportError("AI completion network failure", !request.signal?.aborted)
+    })
+    // Do not include provider response bodies: they may contain sensitive input.
+    if (!response.ok)
+      throw new AITransportError(
+        `AI completion HTTP ${response.status}`,
+        response.status === 408 || response.status === 429 || response.status >= 500
+      )
+    return this.parseResponse(await response.json(), request.model ?? this.options.model)
+  }
+
+  private parseResponse(raw: unknown, requestedModel: string): AICompletionResponse {
+    if (isRecord(raw) && raw.error)
+      throw new AITransportError("AI completion returned an error", false)
+    const choice = isRecord(raw) && Array.isArray(raw.choices) ? raw.choices[0] : undefined
+    if (isRecord(choice) && choice.finish_reason !== "stop")
+      throw new AITransportError("AI completion incomplete or refused", false)
+    const message = isRecord(choice) && isRecord(choice.message) ? choice.message : undefined
+    if (
+      !message ||
+      message.refusal ||
+      typeof message.content !== "string" ||
+      !message.content.trim()
+    ) {
+      throw new Error("No text response from AI completion")
+    }
+    const usage = isRecord(raw) && isRecord(raw.usage) ? raw.usage : {}
+    const inputTokens = tokenCount(usage.prompt_tokens)
+    const outputTokens = tokenCount(usage.completion_tokens)
+    const prices = this.options.prices
+    return {
+      text: message.content,
+      usage: { inputTokens, outputTokens },
+      provider: this.options.provider ?? "openai-compatible",
+      model: isRecord(raw) && typeof raw.model === "string" ? raw.model : requestedModel,
+      ...(prices
+        ? { costUsd: (inputTokens * prices.input + outputTokens * prices.output) / 1_000_000 }
+        : {}),
+    }
+  }
+}

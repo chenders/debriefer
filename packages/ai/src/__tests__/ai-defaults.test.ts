@@ -428,6 +428,21 @@ describe("createAIDefaults", () => {
     }
   })
 
+  it("reports routed unavailability as a bounded, non-echoing reason", () => {
+    const telemetry = mockTelemetry()
+    const ai = createAIDefaults({
+      telemetry,
+      providerConfig: { provider: "off" },
+    })
+
+    expect(ai.isAvailable).toBe(false)
+    const [, attributes] = telemetry.recordEvent.mock.calls.find(
+      ([name]) => name === "ai.unavailable"
+    )!
+    expect(String(attributes!.reason)).toContain("No AI provider configured")
+    expect(String(attributes!.reason)).not.toContain("http")
+  })
+
   it("creates all four callbacks with a custom client", () => {
     const client = mockClient("test")
     const ai = createAIDefaults({ client })
@@ -443,19 +458,19 @@ describe("createAIDefaults", () => {
     delete process.env.ANTHROPIC_API_KEY
     const telemetry = mockTelemetry()
 
-    const ai = createAIDefaults({ telemetry })
+    const ai = createAIDefaults({ telemetry, providerConfig: { provider: "off" } })
 
     expect(ai.isAvailable).toBe(false)
     expect(telemetry.recordEvent).toHaveBeenCalledWith(
       "ai.unavailable",
-      expect.objectContaining({ reason: expect.stringContaining("ANTHROPIC_API_KEY not set") })
+      expect.objectContaining({ reason: expect.stringContaining("No AI provider configured") })
     )
   })
 
   it("provides passthrough callbacks when unavailable", async () => {
     delete process.env.ANTHROPIC_API_KEY
 
-    const ai = createAIDefaults()
+    const ai = createAIDefaults({ providerConfig: { provider: "off" } })
 
     const sections = await ai.sectionFilter(testSections, "text")
     expect(sections).toEqual(testSections)

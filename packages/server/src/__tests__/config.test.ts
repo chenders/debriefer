@@ -17,6 +17,21 @@ afterEach(() => {
 // ============================================================================
 
 describe("loadConfig defaults", () => {
+  it("rejects invalid provider and fallback env before starting", () => {
+    vi.stubEnv("DEBRIEFER_AI_PROVIDER", "invalid")
+    expect(() => loadConfig()).toThrow("Invalid DEBRIEFER_AI_PROVIDER")
+    vi.stubEnv("DEBRIEFER_AI_PROVIDER", "off")
+    vi.stubEnv("DEBRIEFER_AI_FALLBACK", "anthropic")
+    expect(() => loadConfig()).toThrow("must be off or openrouter")
+  })
+
+  it("selects routed defaults without pinning a vendor model", () => {
+    vi.stubEnv("DEBRIEFER_AI_PROVIDER", "lan")
+    expect(loadConfig().defaultModel).toBe("lan-smart-router")
+    vi.stubEnv("DEBRIEFER_AI_PROVIDER", "openrouter")
+    expect(loadConfig().defaultModel).toBe("openrouter/auto")
+  })
+
   it("returns default port 8090", () => {
     const config = loadConfig()
     expect(config.port).toBe(8090)

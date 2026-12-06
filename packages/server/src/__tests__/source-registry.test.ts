@@ -5,7 +5,8 @@
  * category filtering, and graceful handling of unknown category names.
  */
 
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
+import type { AIDefaults } from "@debriefer/ai"
 import {
   SOURCE_CATEGORIES,
   VALID_CATEGORIES,
@@ -42,6 +43,28 @@ describe("SOURCE_CATEGORIES", () => {
 // ============================================================================
 
 describe("createSourcesWithCategory", () => {
+  it("injects routed callbacks into Wikipedia and search source contracts", () => {
+    const ai: AIDefaults = {
+      isAvailable: true,
+      sectionFilter: vi.fn(),
+      confidenceScorer: vi.fn(),
+      linkSelector: vi.fn(),
+      personValidator: vi.fn(),
+    }
+    const sources = createSourcesWithCategory(["structured", "search"], ai)
+    const wiki = sources.find(({ source }) => source.type === "wikipedia")!.source as unknown as {
+      asyncSectionFilter: AIDefaults["sectionFilter"]
+      options: { confidenceScorer: AIDefaults["confidenceScorer"] }
+    }
+    expect(wiki.asyncSectionFilter).toBe(ai.sectionFilter)
+    expect(wiki.options.confidenceScorer).toBe(ai.confidenceScorer)
+    for (const { source, category } of sources) {
+      if (category !== "search") continue
+      const search = source as unknown as { linkSelector: AIDefaults["linkSelector"] }
+      expect(search.linkSelector).toBe(ai.linkSelector)
+    }
+  })
+
   it("returns all sources when no categories specified", () => {
     const results = createSourcesWithCategory()
     const totalFactories = Object.values(SOURCE_CATEGORIES).reduce(

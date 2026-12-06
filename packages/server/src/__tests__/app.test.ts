@@ -35,7 +35,8 @@ vi.mock("@debriefer/core", async (importOriginal) => {
   }
 })
 
-vi.mock("@debriefer/ai", () => ({
+vi.mock("@debriefer/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@debriefer/ai")>()),
   ClaudeSynthesizer: vi.fn().mockImplementation(function () {
     return {}
   }),
@@ -59,6 +60,19 @@ const testConfig: ServerConfig = {
 // ============================================================================
 
 describe("createApp — health", () => {
+  it("reports the app's configured provider only on the capability query", async () => {
+    const app = createApp({
+      ...testConfig,
+      ai: { provider: "openrouter", openrouterApiKey: "example-private" },
+    })
+    const plain = await request(app).get("/api/health")
+    expect(Object.keys(plain.body).sort()).toEqual(["status", "uptime", "version"])
+    const res = await request(app).get("/api/health?capabilities=1")
+    expect(res.body.ai.provider).toBe("openrouter")
+    expect(res.body.ai.synthesisAvailable).toBe(false)
+    expect(res.text).not.toContain("example-private")
+  })
+
   it("GET /api/health returns 200", async () => {
     const app = createApp(testConfig)
     const res = await request(app).get("/api/health")

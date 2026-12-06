@@ -6,4 +6,13 @@ services:
     ports:
       - "8090:8090"
     environment:
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # Routed server synthesis fails closed; see server README.
+      - DEBRIEFER_AI_PROVIDER=${DEBRIEFER_AI_PROVIDER:-}
+      - DEBRIEFER_AI_BASE_URL=${DEBRIEFER_AI_BASE_URL:-}
+      - DEBRIEFER_AI_API_KEY=${DEBRIEFER_AI_API_KEY:-}
+      - DEBRIEFER_AI_MODEL=${DEBRIEFER_AI_MODEL:-lan-smart-router}
+      - DEBRIEFER_AI_FALLBACK=${DEBRIEFER_AI_FALLBACK:-off}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openrouter/auto}
+      - OPENROUTER_EXCLUDED_MODELS=${OPENROUTER_EXCLUDED_MODELS-anthropic/*,*/claude-*}

@@ -12,7 +12,8 @@
 import type { ResearchSubject, TelemetryProvider } from "@debriefer/core"
 import type { AsyncSectionFilter, WebSearchResult, WikipediaSection } from "@debriefer/sources"
 import type { AIClient } from "./ai-client.js"
-import { HaikuClient } from "./ai-client.js"
+import { createAIClient, loadAIProviderConfig } from "./provider.js"
+import type { AIProviderConfig } from "./provider.js"
 import { createAISectionFilter } from "./section-filter.js"
 import { createAIConfidenceScorer } from "./confidence.js"
 import { createAILinkSelector } from "./link-selector.js"
@@ -25,6 +26,17 @@ export type { ClaudeSynthesizerOptions } from "./synthesizer.js"
 // Re-export AI client types
 export type { AIClient, AICompletionRequest, AICompletionResponse } from "./ai-client.js"
 export { HaikuClient } from "./ai-client.js"
+export { OpenAICompatibleClient } from "./openai-client.js"
+export type { OpenAIClientOptions } from "./openai-client.js"
+export {
+  createAIClient,
+  loadAIProviderConfig,
+  selectAIProvider,
+  defaultAIModel,
+} from "./provider.js"
+export type { AIProvider, AIProviderConfig } from "./provider.js"
+export { ClientSynthesizer } from "./client-synthesizer.js"
+export type { ClientSynthesizerOptions } from "./client-synthesizer.js"
 
 // ============================================================================
 // createAIDefaults
@@ -49,6 +61,8 @@ export interface AIDefaultsOptions {
   fallbackToHeuristics?: boolean
   /** Custom AI client for non-Anthropic providers. */
   client?: AIClient
+  /** Provider policy; defaults to environment configuration. */
+  providerConfig?: AIProviderConfig
 }
 
 /**
@@ -93,18 +107,18 @@ export interface AIDefaults {
  * ```
  */
 export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
-  const { apiKey, model, researchGoal, telemetry, fallbackToHeuristics = true } = options
-
-  // Determine availability
-  const effectiveKey = apiKey || process.env.ANTHROPIC_API_KEY
-  const hasApiKey = !!effectiveKey
-  const hasCustomClient = !!options.client
-  const available = hasApiKey || hasCustomClient
-
+  const { researchGoal, telemetry, fallbackToHeuristics = true } = options
+  // An explicit legacy apiKey opts into Anthropic unless a provider policy was supplied.
+  const config =
+    options.apiKey && !options.providerConfig
+      ? { provider: "anthropic" as const, anthropicApiKey: options.apiKey }
+      : (options.providerConfig ?? loadAIProviderConfig())
+  // Partial policy is an error, not permission to silently switch providers.
+  const client = options.client ?? createAIClient(config, telemetry)
   // If unavailable, log via telemetry and return passthrough callbacks
-  if (!available) {
+  if (!client) {
     telemetry?.recordEvent("ai.unavailable", {
-      reason: "ANTHROPIC_API_KEY not set. AI features disabled — using heuristic fallbacks.",
+      reason: "No AI provider configured. AI features disabled — using heuristic fallbacks.",
     })
     return {
       sectionFilter: async (sections: WikipediaSection[]) => sections,
@@ -117,9 +131,10 @@ export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
     }
   }
 
-  // Create AI client (or use custom)
-  const client: AIClient = options.client ?? new HaikuClient({ apiKey: effectiveKey, model })
-  const commonOptions = { client, researchGoal, telemetry, fallbackToHeuristics }
+  const callbackClient: AIClient = options.model
+    ? { complete: (request) => client.complete({ ...request, model: options.model }) }
+    : client
+  const commonOptions = { client: callbackClient, researchGoal, telemetry, fallbackToHeuristics }
 
   return {
     sectionFilter: createAISectionFilter(commonOptions),
