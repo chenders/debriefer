@@ -20,7 +20,7 @@ export function stripMarkdownCodeFences(text: string): string {
   const lines = trimmed.split("\n")
   if (
     lines.length >= 3 &&
-    /^```[a-zA-Z0-9_-]*\s*$/.test(lines[0]) &&
+    /^```[ \t]*[a-zA-Z0-9_-]*[ \t]*\r?$/.test(lines[0]) &&
     lines.at(-1)?.trim() === "```"
   ) {
     return lines.slice(1, -1).join("\n").trim()
