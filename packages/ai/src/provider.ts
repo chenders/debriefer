@@ -1,5 +1,6 @@
 import type { TelemetryProvider } from "@debriefer/core"
 import { HaikuClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { AIClient, AICompletionRequest, AICompletionResponse } from "./ai-client.js"
 import { OpenAICompatibleClient, AITransportError } from "./openai-client.js"
 
@@ -74,10 +75,7 @@ function openRouterClient(config: AIProviderConfig): AIClient {
     apiKey: config.openrouterApiKey,
     model: config.openrouterModel ?? "openrouter/auto",
     provider: "openrouter",
-    excludedModels:
-      (config.openrouterModel ?? "openrouter/auto") === "openrouter/auto"
-        ? (config.openrouterExcludedModels ?? ["anthropic/*", "*/claude-*"])
-        : undefined,
+    excludedModels: config.openrouterExcludedModels ?? ["anthropic/*", "*/claude-*"],
   })
 }
 
@@ -124,7 +122,7 @@ class RoutedClient implements AIClient {
     try {
       response = await this.primary.complete(request)
     } catch (error) {
-      this.telemetry?.recordEvent("ai.provider_failed", { provider: this.provider })
+      recordAIEvent(this.telemetry, "ai.provider_failed", { provider: this.provider })
       if (
         !this.fallback ||
         request.signal?.aborted ||
@@ -132,13 +130,13 @@ class RoutedClient implements AIClient {
         !error.retryable
       )
         throw error
-      this.telemetry?.recordEvent("ai.failover", { from: this.provider, to: "openrouter" })
+      recordAIEvent(this.telemetry, "ai.failover", { from: this.provider, to: "openrouter" })
       // LAN aliases and per-call primary overrides must never leak to the fallback.
       response = await this.fallback.complete({ ...request, model: undefined })
       servedProvider = "openrouter"
     }
     const result = { ...response, provider: response.provider ?? servedProvider }
-    this.telemetry?.recordEvent("ai.completion", {
+    recordAIEvent(this.telemetry, "ai.completion", {
       provider: result.provider,
       model: result.model ?? request.model ?? "unknown",
       inputTokens: result.usage.inputTokens,

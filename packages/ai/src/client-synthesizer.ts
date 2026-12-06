@@ -8,6 +8,7 @@ import type {
   TelemetryProvider,
 } from "@debriefer/core"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { ClaudeSynthesizerOptions } from "./synthesizer.js"
 
 export interface ClientSynthesizerOptions<TSubject extends ResearchSubject, TOutput> {
@@ -37,11 +38,16 @@ export class ClientSynthesizer<TSubject extends ResearchSubject, TOutput> implem
       model: options.model ?? this.options.defaultModel,
       maxTokens: options.maxTokens ?? 4096,
     })
-    const data = this.options.responseParser(
-      JSON.parse(stripMarkdownCodeFences(response.text)) as unknown
-    )
+    let data: TOutput
+    try {
+      data = this.options.responseParser(
+        JSON.parse(stripMarkdownCodeFences(response.text)) as unknown
+      )
+    } catch {
+      throw new Error("Invalid AI synthesis response")
+    }
     if (response.costUsd === undefined) {
-      this.options.telemetry?.recordEvent("ai.cost_unknown", {
+      recordAIEvent(this.options.telemetry, "ai.cost_unknown", {
         provider: response.provider ?? "unknown",
         model: response.model ?? this.options.defaultModel,
       })

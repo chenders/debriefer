@@ -44,6 +44,7 @@ vi.mock("@debriefer/ai", async (importOriginal) => ({
 }))
 
 import { createDebriefRouter } from "../../routes/debrief.js"
+import * as sourceRegistry from "../../source-registry.js"
 import { ResearchOrchestrator, NoopSynthesizer } from "@debriefer/core"
 import type { ServerConfig } from "../../config.js"
 
@@ -168,7 +169,8 @@ describe("POST /api/debrief — synthesis errors", () => {
   it.each(["lan", "openrouter"] as const)(
     "rejects finite-budget %s synthesis before dispatch or inference",
     async (provider) => {
-      const fetch = vi.spyOn(globalThis, "fetch")
+      const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+      const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
       try {
         const res = await request(
           createApp({
@@ -187,9 +189,11 @@ describe("POST /api/debrief — synthesis errors", () => {
         expect(res.body.code).toBe("synthesis_unavailable")
         expect(res.body.reasons).toContain("shared_dive_reservation_missing")
         expect(ResearchOrchestrator).not.toHaveBeenCalled()
+        expect(createSources).not.toHaveBeenCalled()
         expect(fetch).not.toHaveBeenCalled()
       } finally {
         fetch.mockRestore()
+        createSources.mockRestore()
       }
     }
   )

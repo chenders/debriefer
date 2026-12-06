@@ -18,6 +18,8 @@ describe("safe AI configuration assessment", () => {
     "http://example.com/?key=example",
     "http://example:example@example.com/v1",
     "http://example.com/#fragment",
+    "http://example.com/v1#",
+    "http://example.com/v1?",
   ])("rejects unsafe/malformed LAN base URL without echo: %s", (lanBaseUrl) => {
     const status = assessAICapabilities({ provider: "lan", lanBaseUrl, lanApiKey: "example-key" })
     expect(status.configurationErrors).toEqual(["lan_base_url_invalid"])
@@ -50,6 +52,19 @@ describe("safe AI configuration assessment", () => {
       "shared_dive_reservation_missing",
     ])
     expect(synthesisUnavailableMessage(status)).toContain("account-complete endpoint pool")
+  })
+
+  it("checks whitespace fallback models", () => {
+    expect(
+      assessAICapabilities({
+        provider: "lan",
+        lanBaseUrl: "https://example.com/v1",
+        lanApiKey: "example",
+        fallback: "openrouter",
+        openrouterApiKey: "example",
+        openrouterModel: " ",
+      }).configurationErrors
+    ).toEqual(["openrouter_fallback_model_missing"])
   })
 
   it("checks whitespace keys and models", () => {

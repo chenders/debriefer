@@ -17,8 +17,8 @@ function validBaseUrl(value: string): boolean {
       ["http:", "https:"].includes(url.protocol) &&
       !url.username &&
       !url.password &&
-      !url.search &&
-      !url.hash
+      !value.includes("?") &&
+      !value.includes("#")
     )
   } catch {
     return false
@@ -56,6 +56,8 @@ export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
   if (provider === "lan" && config.fallback === "openrouter") {
     if (!config.openrouterApiKey?.trim())
       configurationErrors.push("openrouter_fallback_key_missing")
+    if (config.openrouterModel !== undefined && !config.openrouterModel.trim())
+      configurationErrors.push("openrouter_fallback_model_missing")
     missingBounds.push(
       "openrouter_account_endpoint_pool_unverified",
       "openrouter_ancillary_price_ceiling_unverified"

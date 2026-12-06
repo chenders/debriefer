@@ -54,7 +54,7 @@ describe("OpenAICompatibleClient", () => {
       max_tokens: 42,
       stream: false,
     })
-    expect(init.redirect).toBe("error")
+    expect(init.redirect).toBe("manual")
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
 

@@ -463,6 +463,11 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
   environment-default tests and restore them afterward; unavailable paths use
   explicit `provider: "off"`. Custom injected clients must bypass environment
   parsing. Never let developer credentials silently select a live test route.
+- **Transport contract regressions** — exercise per-call routing overrides,
+  redirects, body-read failures, missing usage, cancellation and throwing/rejecting
+  telemetry. Apply policy to the effective request, not just constructor defaults;
+  never treat missing observations as measured zero or parser text as safe telemetry.
+  Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the
   latter widens to `Mock<Procedure>` in vitest 4+ and stops assigning to a

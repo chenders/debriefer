@@ -46,9 +46,9 @@ export type { ClientSynthesizerOptions } from "./client-synthesizer.js"
  * Options for creating AI-powered defaults.
  */
 export interface AIDefaultsOptions {
-  /** Anthropic API key. Defaults to ANTHROPIC_API_KEY env var. */
+  /** Legacy Anthropic opt-in when providerConfig is absent; otherwise provider policy wins. */
   apiKey?: string
-  /** Model to use for AI callbacks. Defaults to claude-haiku-4-5-20251001. */
+  /** Per-call model override; otherwise the selected provider client's default is used. */
   model?: string
   /** Research goal injected into AI prompts for better relevance. */
   researchGoal?: string
@@ -77,18 +77,18 @@ export interface AIDefaults {
   linkSelector: (results: WebSearchResult[], subject: ResearchSubject) => Promise<WebSearchResult[]>
   /** AI person validator for Wikipedia sources. */
   personValidator: (articleText: string, subject: ResearchSubject) => Promise<boolean>
-  /** Whether the AI client is available (API key is set). */
+  /** Whether provider selection produced a client, or a custom client was supplied. */
   readonly isAvailable: boolean
 }
 
 /**
  * Create AI-powered defaults for debriefer source callbacks.
  *
- * Returns pre-built callbacks using Claude Haiku for section filtering,
- * confidence scoring, link selection, and person validation. When
- * `ANTHROPIC_API_KEY` is not set and no custom client is provided,
- * records an `ai.unavailable` telemetry event and all callbacks fall
- * through to heuristic behavior.
+ * Returns provider-selected callbacks for section filtering, confidence scoring,
+ * link selection, and person validation. A custom client bypasses ambient policy;
+ * an explicit legacy apiKey opts into Anthropic when providerConfig is absent.
+ * When provider selection is off and no custom client is supplied, records
+ * ai.unavailable and returns heuristic callbacks.
  *
  * @example
  * ```typescript
