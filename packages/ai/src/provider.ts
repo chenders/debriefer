@@ -48,7 +48,7 @@ export function loadAIProviderConfig(env: NodeJS.ProcessEnv = process.env): AIPr
 }
 
 export function selectAIProvider(config: AIProviderConfig): AIProvider {
-  if (config.provider) return config.provider
+  if (config.provider !== undefined) return config.provider
   // A partially configured LAN route is an error, not permission to switch vendors.
   if (config.lanBaseUrl || config.lanApiKey) return "lan"
   if (config.openrouterApiKey) return "openrouter"
@@ -63,7 +63,7 @@ export function defaultAIModel(config: AIProviderConfig): string {
     case "openrouter":
       return config.openrouterModel ?? "openrouter/auto"
     default:
-      return "claude-sonnet-4-20250514"
+      return "claude-haiku-4-5-20251001"
   }
 }
 

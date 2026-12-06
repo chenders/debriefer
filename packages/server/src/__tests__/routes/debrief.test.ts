@@ -166,6 +166,25 @@ describe("POST /api/debrief — success", () => {
 // ============================================================================
 
 describe("POST /api/debrief — synthesis errors", () => {
+  it.each([
+    { provider: "anthropic" as const, anthropicApiKey: "example\ninvalid" },
+    { provider: "" as never, anthropicApiKey: "example" },
+  ])("refuses invalid programmatic Anthropic configuration before sources", async (ai) => {
+    const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+    try {
+      const res = await request(createApp({ ...baseConfig, ai }))
+        .post("/api/debrief")
+        .send({ name: "Test" })
+      expect(res.status).toBe(400)
+      expect(res.body.code).toBe("synthesis_unavailable")
+      expect(createSources).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      createSources.mockRestore()
+      fetch.mockRestore()
+    }
+  })
   it.each(["lan", "openrouter"] as const)(
     "rejects finite-budget %s synthesis before dispatch or inference",
     async (provider) => {

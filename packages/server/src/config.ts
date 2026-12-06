@@ -5,7 +5,7 @@
  * can depend on a typed config object rather than raw `process.env` lookups.
  */
 
-import { loadAIProviderConfig, defaultAIModel } from "@debriefer/ai"
+import { loadAIProviderConfig, defaultAIModel, selectAIProvider } from "@debriefer/ai"
 import type { AIProviderConfig } from "@debriefer/ai"
 
 export interface ServerConfig {
@@ -38,7 +38,12 @@ export function loadConfig(): ServerConfig {
     .filter((k) => k.length > 0)
   const defaultBudget = safeParseFloat(process.env.DEFAULT_BUDGET, 1.0)
   const ai = loadAIProviderConfig()
-  const defaultModel = process.env.DEFAULT_MODEL || defaultAIModel(ai)
+  const provider = selectAIProvider(ai)
+  const defaultModel =
+    process.env.DEFAULT_MODEL ||
+    (provider === "anthropic" || provider === "off"
+      ? "claude-sonnet-4-20250514"
+      : defaultAIModel(ai))
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY || undefined
   const corsOrigin = process.env.CORS_ORIGIN || undefined
 

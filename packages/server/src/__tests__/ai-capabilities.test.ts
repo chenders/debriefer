@@ -2,6 +2,36 @@ import { describe, expect, it } from "vitest"
 import { assessAICapabilities, synthesisUnavailableMessage } from "../ai-capabilities.js"
 
 describe("safe AI configuration assessment", () => {
+  it.each(["lan", "openrouter", "anthropic"] as const)(
+    "rejects invalid %s header syntax",
+    (provider) => {
+      const status = assessAICapabilities({
+        provider,
+        lanBaseUrl: "https://example.com/v1",
+        lanApiKey: "example\ninvalid",
+        openrouterApiKey: "example\ninvalid",
+        anthropicApiKey: "example\ninvalid",
+      })
+      expect(status.configurationErrors).toContain(`${provider}_key_invalid`)
+      expect(status.synthesisAvailable).toBe(false)
+    }
+  )
+  it("rejects empty explicit provider instead of inferring Anthropic", () => {
+    const status = assessAICapabilities({ provider: "" as never, anthropicApiKey: "example" })
+    expect(status.configurationErrors).toEqual(["ai_provider_invalid"])
+    expect(status.synthesisAvailable).toBe(false)
+  })
+  it("rejects malformed fallback headers", () => {
+    expect(
+      assessAICapabilities({
+        provider: "lan",
+        lanBaseUrl: "https://example.com/v1",
+        lanApiKey: "example",
+        fallback: "openrouter",
+        openrouterApiKey: "example\ninvalid",
+      }).configurationErrors
+    ).toEqual(["openrouter_fallback_key_invalid"])
+  })
   it("retains legacy Anthropic opt-in without asserting verified budget", () => {
     expect(assessAICapabilities({ anthropicApiKey: "example" })).toEqual({
       provider: "anthropic",

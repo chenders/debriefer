@@ -25,10 +25,21 @@ function validBaseUrl(value: string): boolean {
   }
 }
 
+function validKey(value: string): boolean {
+  try {
+    new Headers({ "X-Api-Key": value })
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Pure assessment: no clients constructed, credentials returned or inference sent. */
 export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
   const selectedProvider = selectAIProvider(config)
-  const invalidProvider = !["lan", "openrouter", "anthropic", "off"].includes(selectedProvider)
+  const invalidProvider = !["lan", "openrouter", "anthropic", "off"].includes(
+    config.provider !== undefined ? config.provider : selectedProvider
+  )
   const provider: AIProvider = invalidProvider ? "off" : selectedProvider
   const configurationErrors: string[] = invalidProvider ? ["ai_provider_invalid"] : []
   const missingBounds: string[] = []
@@ -36,11 +47,13 @@ export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
     if (!config.lanBaseUrl) configurationErrors.push("lan_base_url_missing")
     else if (!validBaseUrl(config.lanBaseUrl)) configurationErrors.push("lan_base_url_invalid")
     if (!config.lanApiKey?.trim()) configurationErrors.push("lan_key_missing")
+    else if (!validKey(config.lanApiKey)) configurationErrors.push("lan_key_invalid")
     if (config.lanModel !== undefined && !config.lanModel.trim())
       configurationErrors.push("lan_model_missing")
     missingBounds.push("lan_charge_capability_contract_missing", "shared_dive_reservation_missing")
   } else if (provider === "openrouter") {
     if (!config.openrouterApiKey?.trim()) configurationErrors.push("openrouter_key_missing")
+    else if (!validKey(config.openrouterApiKey)) configurationErrors.push("openrouter_key_invalid")
     if (config.openrouterModel !== undefined && !config.openrouterModel.trim())
       configurationErrors.push("openrouter_model_missing")
     missingBounds.push(
@@ -48,14 +61,17 @@ export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
       "openrouter_ancillary_price_ceiling_unverified",
       "shared_dive_reservation_missing"
     )
-  } else if (provider === "anthropic" && !config.anthropicApiKey?.trim()) {
-    configurationErrors.push("anthropic_key_missing")
+  } else if (provider === "anthropic") {
+    if (!config.anthropicApiKey?.trim()) configurationErrors.push("anthropic_key_missing")
+    else if (!validKey(config.anthropicApiKey)) configurationErrors.push("anthropic_key_invalid")
   }
   if (config.fallback !== undefined && config.fallback !== "openrouter")
     configurationErrors.push("ai_fallback_invalid")
   if (provider === "lan" && config.fallback === "openrouter") {
     if (!config.openrouterApiKey?.trim())
       configurationErrors.push("openrouter_fallback_key_missing")
+    else if (!validKey(config.openrouterApiKey))
+      configurationErrors.push("openrouter_fallback_key_invalid")
     if (config.openrouterModel !== undefined && !config.openrouterModel.trim())
       configurationErrors.push("openrouter_fallback_model_missing")
     missingBounds.push(

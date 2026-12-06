@@ -27,6 +27,21 @@ function tokenCount(value: unknown): number {
   return value
 }
 
+function retryableFetchFailure(error: unknown): boolean {
+  if (!isRecord(error)) return false
+  if (error.name === "TimeoutError") return true
+  const cause = isRecord(error.cause) ? error.cause : error
+  return [
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "EAI_AGAIN",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_SOCKET",
+  ].includes(String(cause.code))
+}
+
 export class AITransportError extends Error {
   constructor(
     message: string,
@@ -96,8 +111,11 @@ export class OpenAICompatibleClient implements AIClient {
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
       // Never forward bearer credentials across redirects.
       redirect: "manual",
-    }).catch(() => {
-      throw new AITransportError("AI completion network failure", !request.signal?.aborted)
+    }).catch((error: unknown) => {
+      throw new AITransportError(
+        "AI completion network failure",
+        !request.signal?.aborted && (timeout.aborted || retryableFetchFailure(error))
+      )
     })
     // Do not include provider response bodies: they may contain sensitive input.
     if (!response.ok) {
