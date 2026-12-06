@@ -73,7 +73,8 @@ describe("citedPagesForFinding", () => {
           pages: [
             { url: "https://example.com/a", title: "A", text: "Alpha passage" },
             { url: "javascript:alert(1)", title: "Bad", text: "nope" },
-            { url: "https://example.com/a", title: "Dup", text: "dupe" },
+            { url: "https://EXAMPLE.com/a", title: "Dup", text: "Alpha passage" },
+            { url: "https://example.com/a", title: "A again", text: "Another passage" },
             { url: "https://example.com/b", title: "", text: "missing title" },
             { url: "https://example.com/c", title: "C", text: "   " },
             "not-an-object",
@@ -84,6 +85,7 @@ describe("citedPagesForFinding", () => {
     )
     expect(pages).toEqual([
       { url: "https://example.com/a", title: "A", text: "Alpha passage" },
+      { url: "https://example.com/a", title: "A again", text: "Another passage" },
       { url: "https://example.com/b", title: "https://example.com/b", text: "missing title" },
       { url: "https://example.com/d", title: "D", text: "Delta passage" },
     ])
@@ -96,7 +98,7 @@ describe("citedPagesForFinding", () => {
 })
 
 describe("buildSynthesisPrompt page provenance", () => {
-  it.each([{ searchHints: [] }, { searchHints: ["\u0001\u007f"] }])(
+  it.each([{ searchHints: [] }, { searchHints: ["\u0001\u007f"] }, { searchHints: ["\u0081"] }])(
     "marks unusable hint-only context unknown: %j",
     ({ searchHints }) => {
       const prompt = buildSynthesisPrompt({ id: "1", name: "Solo", context: { searchHints } }, [

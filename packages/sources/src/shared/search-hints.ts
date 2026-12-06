@@ -13,7 +13,7 @@ export function publicSearchHints(subject: ResearchSubject): string[] {
         .map((char) => {
           const code = char.charCodeAt(0)
           if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) return "\ufffd"
-          return code < 32 || code === 127 ? " " : char
+          return code < 32 || (code >= 127 && code <= 159) ? " " : char
         })
         .join("")
         .trim()

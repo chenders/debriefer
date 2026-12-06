@@ -409,7 +409,10 @@ public hints; test via `lookup()` with a real cache, not only direct fetch helpe
 New page URLs must be credential-free, single-line HTTP(S); blank titles fall back
 to their validated page URL (or a neutral title for rejected URLs), so mixed
 findings retain every usable passage without copying unsafe generated citations.
-Empty or control-only hints are not identity evidence; use the unknown verdict.
+Empty or C0/C1 control-only hints are not identity evidence; use the unknown verdict.
+Text-only custom fetchers omit exact page provenance because their actual fetched
+URL is unobserved. Preserve distinct passages at one URL; deduplicate citations,
+not evidence, unless both canonical URL and passage are identical.
 Bound hints by Unicode characters and reject or repair lone surrogates before
 query encoding.
 See `openspec/changes/company-synthesis-page-provenance/proposal.md`.

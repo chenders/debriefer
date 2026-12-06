@@ -31,11 +31,12 @@ export function citedPagesForFinding(finding: ScoredFinding): CitedPage[] {
   for (const page of pages) {
     if (!page || typeof page !== "object") continue
     const { url, title, text } = page as Record<string, unknown>
-    if (!isHttpUrl(url) || seen.has(url)) continue
+    if (!isHttpUrl(url)) continue
     if (typeof text !== "string" || text.trim().length === 0) continue
     const safeUrl = new URL(url).href
-    if (seen.has(safeUrl)) continue
-    seen.add(safeUrl)
+    const evidenceKey = JSON.stringify([safeUrl, text])
+    if (seen.has(evidenceKey)) continue
+    seen.add(evidenceKey)
     out.push({
       url: safeUrl,
       title: typeof title === "string" && title.trim() ? title : safeUrl,
@@ -74,7 +75,11 @@ function publicIdentityContext(context: ResearchSubject["context"]): {
         .filter((hint): hint is string => typeof hint === "string")
         .map((hint) =>
           [...hint]
-            .map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char))
+            .map((char) =>
+              char.charCodeAt(0) < 32 || (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159)
+                ? " "
+                : char
+            )
             .join("")
             .trim()
         )

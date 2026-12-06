@@ -236,16 +236,34 @@ describe("WebSearchBase", () => {
         { url: "https://example.com/untitled", title: "" },
       ])
       const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
-      expect(result?.metadata?.pages).toEqual([
-        expect.objectContaining({ title: "Titled", url: "https://example.com/titled" }),
-        expect.objectContaining({
-          title: "https://example.com/untitled",
-          url: "https://example.com/untitled",
-          text: expect.any(String),
-        }),
-      ])
+      expect(result?.text).toContain("https://example.com/untitled")
+      expect(result?.metadata?.pages).toEqual(
+        mode === "custom"
+          ? []
+          : [
+              expect.objectContaining({ title: "Titled", url: "https://example.com/titled" }),
+              expect.objectContaining({
+                title: "https://example.com/untitled",
+                url: "https://example.com/untitled",
+                text: expect.any(String),
+              }),
+            ]
+      )
     })
 
+    it("retains archive text without asserting an unobserved custom-fetch URL", async () => {
+      const fetchArchive = vi.fn().mockResolvedValue(longText("Archived company passage"))
+      const source = new TestSearchSource({ fetchPage: fetchArchive })
+      source.searchResults = [makeSearchResult({ url: "https://example.com/failed-live" })]
+      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+      expect(fetchArchive).toHaveBeenCalledWith(
+        "https://example.com/failed-live",
+        expect.any(AbortSignal)
+      )
+      expect(result?.text).toContain("Archived company passage")
+      expect(result?.metadata?.urls).toEqual(["https://example.com/failed-live"])
+      expect(result?.metadata?.pages).toEqual([])
+    })
     it("adds sanitized identity hints to the search query", async () => {
       const source = new TestSearchSource()
       await source.doFetch(

@@ -11,7 +11,7 @@ describe("publicSearchHints", () => {
       publicSearchHints({
         id: "1",
         name: "Example",
-        context: { searchHints: [null, 1, "  Company\nname  ", "\u007f"] },
+        context: { searchHints: [null, 1, "  Company\nname  ", "\u007f", "\u0081"] },
       })
     ).toEqual(["Company name"])
   })

@@ -169,7 +169,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
     const linksToFollow = selectedResults.slice(0, this.maxLinksToFollow)
 
     // 5. Fetch and extract content from each page
-    const extractedPages: Array<{ url: string; title: string; text: string }> = []
+    const extractedPages: Array<{ url: string; title: string; text: string; exactUrl: boolean }> =
+      []
     let linksAttempted = 0
     let linkCostUsd = 0
 
@@ -187,6 +188,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
             url: result.url,
             title: result.title?.trim() || publicPageUrl(result.url) || "Untitled page",
             text,
+            // Text-only fetchers may redirect/archive; requested URL is legacy attribution only.
+            exactUrl: false,
           })
           linkCostUsd += this.estimatedCostPerQuery
         }
@@ -220,6 +223,7 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
           publicPageUrl(actualUrl) ||
           "Untitled page",
         text: extracted.text,
+        exactUrl: Boolean(pageResult.url),
       })
       linkCostUsd += this.estimatedCostPerQuery
     }
@@ -250,8 +254,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         linksFollowed: linksAttempted,
         pagesExtracted: extractedPages.length,
         urls: sanitizedPages.map((page) => page.url),
-        pages: sanitizedPages.flatMap(({ url, title, text }) => {
-          const safeUrl = publicPageUrl(url)
+        pages: sanitizedPages.flatMap(({ url, title, text, exactUrl }) => {
+          const safeUrl = exactUrl ? publicPageUrl(url) : undefined
           return safeUrl ? [{ url: safeUrl, title, text }] : []
         }),
       },
