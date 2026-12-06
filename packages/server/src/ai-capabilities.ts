@@ -25,9 +25,10 @@ function validBaseUrl(value: string): boolean {
   }
 }
 
-function validKey(value: string): boolean {
+function validKey(value: string, bearer = false): boolean {
+  if ([...value].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return false
   try {
-    new Headers({ "X-Api-Key": value })
+    new Headers(bearer ? { Authorization: `Bearer ${value}` } : { "X-Api-Key": value })
     return true
   } catch {
     return false
@@ -47,13 +48,14 @@ export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
     if (!config.lanBaseUrl) configurationErrors.push("lan_base_url_missing")
     else if (!validBaseUrl(config.lanBaseUrl)) configurationErrors.push("lan_base_url_invalid")
     if (!config.lanApiKey?.trim()) configurationErrors.push("lan_key_missing")
-    else if (!validKey(config.lanApiKey)) configurationErrors.push("lan_key_invalid")
+    else if (!validKey(config.lanApiKey, true)) configurationErrors.push("lan_key_invalid")
     if (config.lanModel !== undefined && !config.lanModel.trim())
       configurationErrors.push("lan_model_missing")
     missingBounds.push("lan_charge_capability_contract_missing", "shared_dive_reservation_missing")
   } else if (provider === "openrouter") {
     if (!config.openrouterApiKey?.trim()) configurationErrors.push("openrouter_key_missing")
-    else if (!validKey(config.openrouterApiKey)) configurationErrors.push("openrouter_key_invalid")
+    else if (!validKey(config.openrouterApiKey, true))
+      configurationErrors.push("openrouter_key_invalid")
     if (config.openrouterModel !== undefined && !config.openrouterModel.trim())
       configurationErrors.push("openrouter_model_missing")
     missingBounds.push(
@@ -70,7 +72,7 @@ export function assessAICapabilities(config: AIProviderConfig): AICapabilities {
   if (provider === "lan" && config.fallback === "openrouter") {
     if (!config.openrouterApiKey?.trim())
       configurationErrors.push("openrouter_fallback_key_missing")
-    else if (!validKey(config.openrouterApiKey))
+    else if (!validKey(config.openrouterApiKey, true))
       configurationErrors.push("openrouter_fallback_key_invalid")
     if (config.openrouterModel !== undefined && !config.openrouterModel.trim())
       configurationErrors.push("openrouter_fallback_model_missing")

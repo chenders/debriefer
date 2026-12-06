@@ -470,6 +470,10 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
   Trace these contracts through callbacks, synthesis outputs and telemetry, not
   only transport returns. Validate programmatic policy, headers and pricing before
   dispatch; discard non-success bodies without changing the original outcome.
+  Fetch and body-read retries require recognized transient transport codes or
+  timeout; decoder/policy/unclassified errors are not failover permission. Validate
+  actual prefixed headers and reject control bytes before any transport dispatch.
+  Omit unused price-guard APIs rather than implying an unproved spending ceiling.
   Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the

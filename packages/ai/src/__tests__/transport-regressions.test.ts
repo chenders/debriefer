@@ -92,7 +92,9 @@ describe("transport review regressions", () => {
 
   it("fails over on body I/O failure but not malformed JSON", async () => {
     const broken = new Response("unused")
-    vi.spyOn(broken, "text").mockRejectedValue(new Error("private upstream text"))
+    vi.spyOn(broken, "text").mockRejectedValue(
+      Object.assign(new Error("private upstream text"), { code: "UND_ERR_SOCKET" })
+    )
     const fetch = vi.fn().mockResolvedValueOnce(broken).mockResolvedValueOnce(response())
     vi.stubGlobal("fetch", fetch)
     expect((await createAIClient(config)!.complete(request)).provider).toBe("openrouter")

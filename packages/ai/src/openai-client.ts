@@ -12,8 +12,6 @@ export interface OpenAIClientOptions {
   prices?: { input: number; output: number }
   /** OpenRouter auto-router exclusions; auto alone does not exclude Anthropic. */
   excludedModels?: string[]
-  /** Provider-enforced price ceiling for guarded OpenRouter calls. */
-  maxPrice?: { prompt: number; completion: number; request: number }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -38,6 +36,7 @@ function retryableFetchFailure(error: unknown): boolean {
     "EAI_AGAIN",
     "UND_ERR_CONNECT_TIMEOUT",
     "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_BODY_TIMEOUT",
     "UND_ERR_SOCKET",
   ].includes(String(cause.code))
 }
@@ -69,6 +68,8 @@ export class OpenAICompatibleClient implements AIClient {
     if (!options.apiKey.trim() || !options.model.trim())
       throw new Error("AI key and model are required")
     try {
+      if ([...options.apiKey].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+        throw new Error("Invalid header")
       this.headers = new Headers({
         Authorization: `Bearer ${options.apiKey}`,
         "Content-Type": "application/json",
@@ -104,9 +105,6 @@ export class OpenAICompatibleClient implements AIClient {
         ...(model === "openrouter/auto" && this.options.excludedModels
           ? { plugins: [{ id: "auto-router", excluded_models: this.options.excludedModels }] }
           : {}),
-        ...(this.options.maxPrice
-          ? { provider: { max_price: this.options.maxPrice }, reasoning: { enabled: false } }
-          : {}),
       }),
       signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
       // Never forward bearer credentials across redirects.
@@ -133,8 +131,11 @@ export class OpenAICompatibleClient implements AIClient {
     let body: string
     try {
       body = await response.text()
-    } catch {
-      throw new AITransportError("AI completion body read failure", !request.signal?.aborted)
+    } catch (error: unknown) {
+      throw new AITransportError(
+        "AI completion body read failure",
+        !request.signal?.aborted && (timeout.aborted || retryableFetchFailure(error))
+      )
     }
     let raw: unknown
     try {

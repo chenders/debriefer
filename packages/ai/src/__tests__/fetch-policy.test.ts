@@ -38,6 +38,28 @@ it("allows explicit transient transport failures to fallback", async () => {
   expect((await createAIClient(config)!.complete(request)).provider).toBe("openrouter")
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+it.each(["Z_DATA_ERROR", undefined])(
+  "does not fallback on unclassified or decoder body failures: %s",
+  async (code) => {
+    const broken = new Response("unused")
+    vi.spyOn(broken, "text").mockRejectedValue(Object.assign(new Error("decode failure"), { code }))
+    const fetch = vi.fn().mockResolvedValue(broken)
+    vi.stubGlobal("fetch", fetch)
+    await expect(createAIClient(config)!.complete(request)).rejects.toThrow("body read failure")
+    expect(fetch).toHaveBeenCalledOnce()
+  }
+)
+it.each(["\nexample", "example\u000bvalue"])(
+  "rejects control bytes before transport: %j",
+  (key) => {
+    const fetch = vi.fn()
+    vi.stubGlobal("fetch", fetch)
+    expect(() => createAIClient({ ...config, lanApiKey: key })).toThrow(
+      "Invalid AI request headers"
+    )
+    expect(fetch).not.toHaveBeenCalled()
+  }
+)
 it("aligns library Anthropic default with its client", () => {
   expect(defaultAIModel({ provider: "anthropic" })).toBe("claude-haiku-4-5-20251001")
 })

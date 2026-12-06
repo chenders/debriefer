@@ -16,6 +16,22 @@ describe("safe AI configuration assessment", () => {
       expect(status.synthesisAvailable).toBe(false)
     }
   )
+  it.each(["\nexample", "example\u000bvalue"])(
+    "rejects header controls even when Headers normalizes them: %j",
+    (key) => {
+      for (const provider of ["lan", "openrouter", "anthropic"] as const) {
+        const status = assessAICapabilities({
+          provider,
+          lanApiKey: key,
+          lanBaseUrl: "https://example.com/v1",
+          openrouterApiKey: key,
+          anthropicApiKey: key,
+        })
+        expect(status.configurationErrors).toContain(`${provider}_key_invalid`)
+        expect(status.synthesisAvailable).toBe(false)
+      }
+    }
+  )
   it("rejects empty explicit provider instead of inferring Anthropic", () => {
     const status = assessAICapabilities({ provider: "" as never, anthropicApiKey: "example" })
     expect(status.configurationErrors).toEqual(["ai_provider_invalid"])
