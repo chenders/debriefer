@@ -65,12 +65,15 @@ export class HaikuClient implements AIClient {
   }
 
   async complete(request: AICompletionRequest): Promise<AICompletionResponse> {
-    const response = await this.client.messages.create({
-      model: request.model ?? this.model,
-      max_tokens: request.maxTokens ?? 1024,
-      system: request.system,
-      messages: [{ role: "user", content: request.user }],
-    })
+    const response = await this.client.messages.create(
+      {
+        model: request.model ?? this.model,
+        max_tokens: request.maxTokens ?? 1024,
+        system: request.system,
+        messages: [{ role: "user", content: request.user }],
+      },
+      { signal: request.signal }
+    )
 
     const text = response.content
       .filter((block): block is Anthropic.TextBlock => block.type === "text")
@@ -79,6 +82,8 @@ export class HaikuClient implements AIClient {
 
     return {
       text,
+      model: response.model,
+      provider: "anthropic",
       usage: {
         inputTokens: response.usage.input_tokens,
         outputTokens: response.usage.output_tokens,

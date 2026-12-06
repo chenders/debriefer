@@ -1,5 +1,6 @@
 import type { TelemetryProvider } from "@debriefer/core"
 import { HaikuClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { AIClient, AICompletionRequest, AICompletionResponse } from "./ai-client.js"
 import { OpenAICompatibleClient, AITransportError } from "./openai-client.js"
 
@@ -47,7 +48,7 @@ export function loadAIProviderConfig(env: NodeJS.ProcessEnv = process.env): AIPr
 }
 
 export function selectAIProvider(config: AIProviderConfig): AIProvider {
-  if (config.provider) return config.provider
+  if (config.provider !== undefined) return config.provider
   // A partially configured LAN route is an error, not permission to switch vendors.
   if (config.lanBaseUrl || config.lanApiKey) return "lan"
   if (config.openrouterApiKey) return "openrouter"
@@ -62,7 +63,7 @@ export function defaultAIModel(config: AIProviderConfig): string {
     case "openrouter":
       return config.openrouterModel ?? "openrouter/auto"
     default:
-      return "claude-sonnet-4-20250514"
+      return "claude-haiku-4-5-20251001"
   }
 }
 
@@ -74,10 +75,7 @@ function openRouterClient(config: AIProviderConfig): AIClient {
     apiKey: config.openrouterApiKey,
     model: config.openrouterModel ?? "openrouter/auto",
     provider: "openrouter",
-    excludedModels:
-      (config.openrouterModel ?? "openrouter/auto") === "openrouter/auto"
-        ? (config.openrouterExcludedModels ?? ["anthropic/*", "*/claude-*"])
-        : undefined,
+    excludedModels: config.openrouterExcludedModels ?? ["anthropic/*", "*/claude-*"],
   })
 }
 
@@ -86,11 +84,29 @@ export function createAIClient(
   config: AIProviderConfig = loadAIProviderConfig(),
   telemetry?: TelemetryProvider
 ): AIClient | undefined {
+  if (
+    config.provider !== undefined &&
+    !["lan", "openrouter", "anthropic", "off"].includes(config.provider)
+  )
+    throw new Error("Invalid AI provider")
+  if (config.fallback !== undefined && config.fallback !== "openrouter")
+    throw new Error("Invalid AI fallback")
   const provider = selectAIProvider(config)
   if (provider === "off") return undefined
   let primary: AIClient
   if (provider === "anthropic") {
-    if (!config.anthropicApiKey) throw new Error("Anthropic requires ANTHROPIC_API_KEY")
+    if (!config.anthropicApiKey?.trim()) throw new Error("Anthropic requires ANTHROPIC_API_KEY")
+    try {
+      if (
+        [...config.anthropicApiKey].some(
+          (char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127
+        )
+      )
+        throw new Error("Invalid header")
+      new Headers({ "X-Api-Key": config.anthropicApiKey })
+    } catch {
+      throw new Error("Invalid AI request headers")
+    }
     primary = new HaikuClient({ apiKey: config.anthropicApiKey })
   } else if (provider === "openrouter") {
     primary = openRouterClient(config)
@@ -124,7 +140,7 @@ class RoutedClient implements AIClient {
     try {
       response = await this.primary.complete(request)
     } catch (error) {
-      this.telemetry?.recordEvent("ai.provider_failed", { provider: this.provider })
+      recordAIEvent(this.telemetry, "ai.provider_failed", { provider: this.provider })
       if (
         !this.fallback ||
         request.signal?.aborted ||
@@ -132,15 +148,15 @@ class RoutedClient implements AIClient {
         !error.retryable
       )
         throw error
-      this.telemetry?.recordEvent("ai.failover", { from: this.provider, to: "openrouter" })
+      recordAIEvent(this.telemetry, "ai.failover", { from: this.provider, to: "openrouter" })
       // LAN aliases and per-call primary overrides must never leak to the fallback.
       response = await this.fallback.complete({ ...request, model: undefined })
       servedProvider = "openrouter"
     }
     const result = { ...response, provider: response.provider ?? servedProvider }
-    this.telemetry?.recordEvent("ai.completion", {
+    recordAIEvent(this.telemetry, "ai.completion", {
       provider: result.provider,
-      model: result.model ?? request.model ?? "unknown",
+      model: result.model ?? "unknown",
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       costKnown: result.costUsd !== undefined,

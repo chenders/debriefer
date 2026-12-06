@@ -17,11 +17,13 @@ import type { ResearchSubject, ScoredFinding, SynthesisResult, Synthesizer } fro
  */
 export function stripMarkdownCodeFences(text: string): string {
   const trimmed = text.trim()
-  if (trimmed.startsWith("```")) {
-    const lines = trimmed.split("\n")
-    // Remove first line (```json or ```) and last line (```)
-    const inner = lines.slice(1, lines.length - 1).join("\n")
-    return inner.trim()
+  const lines = trimmed.split("\n")
+  if (
+    lines.length >= 3 &&
+    /^```[ \t]*[a-zA-Z0-9_-]*[ \t]*\r?$/.test(lines[0]) &&
+    lines.at(-1)?.trim() === "```"
+  ) {
+    return lines.slice(1, -1).join("\n").trim()
   }
   return trimmed
 }

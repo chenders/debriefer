@@ -41,9 +41,9 @@ describe("OpenAICompatibleClient", () => {
     })
     expect(fetch.mock.calls[0][0]).toBe("http://example.com/v1/chat/completions")
     const init = fetch.mock.calls[0][1]!
-    expect(init.headers).toEqual({
-      Authorization: "Bearer example-key",
-      "Content-Type": "application/json",
+    expect(Object.fromEntries(new Headers(init.headers))).toEqual({
+      authorization: "Bearer example-key",
+      "content-type": "application/json",
     })
     expect(JSON.parse(init.body as string)).toEqual({
       model: "lan-smart-router",
@@ -54,7 +54,7 @@ describe("OpenAICompatibleClient", () => {
       max_tokens: 42,
       stream: false,
     })
-    expect(init.redirect).toBe("error")
+    expect(init.redirect).toBe("manual")
     expect(init.signal).toBeInstanceOf(AbortSignal)
   })
 

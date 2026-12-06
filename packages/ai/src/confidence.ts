@@ -8,6 +8,7 @@
 import type { ResearchSubject } from "@debriefer/core"
 import { stripMarkdownCodeFences } from "@debriefer/core"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { TelemetryProvider } from "@debriefer/core"
 
 /**
@@ -44,17 +45,18 @@ export function createAIConfidenceScorer(options: {
         maxTokens: 32,
       })
 
-      const cleaned = stripMarkdownCodeFences(response.text)
-      const score = parseFloat(cleaned)
+      const cleaned = stripMarkdownCodeFences(response.text).trim()
+      if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(cleaned)) throw new Error("Invalid AI score")
+      const score = Number(cleaned)
       if (!Number.isFinite(score) || score < 0 || score > 1) {
-        throw new Error(`Invalid score: ${cleaned}`)
+        throw new Error("Invalid AI score")
       }
 
       return score
-    } catch (error) {
-      telemetry?.recordEvent("ai.call_failed", {
+    } catch {
+      recordAIEvent(telemetry, "ai.call_failed", {
         callback: "confidenceScorer",
-        error: error instanceof Error ? error.message : String(error),
+        error: "AI confidence callback failed",
         fallback: fallbackToHeuristics,
       })
 

@@ -12,8 +12,6 @@ export interface OpenAIClientOptions {
   prices?: { input: number; output: number }
   /** OpenRouter auto-router exclusions; auto alone does not exclude Anthropic. */
   excludedModels?: string[]
-  /** Provider-enforced price ceiling for guarded OpenRouter calls. */
-  maxPrice?: { prompt: number; completion: number; request: number }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -21,11 +19,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function tokenCount(value: unknown): number {
-  if (value === undefined) return 0
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw new Error("Invalid completion token usage")
   }
   return value
+}
+
+function retryableFetchFailure(error: unknown): boolean {
+  if (!isRecord(error)) return false
+  if (error.name === "TimeoutError") return true
+  const cause = isRecord(error.cause) ? error.cause : error
+  return [
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "EAI_AGAIN",
+    "UND_ERR_CONNECT_TIMEOUT",
+    "UND_ERR_HEADERS_TIMEOUT",
+    "UND_ERR_BODY_TIMEOUT",
+    "UND_ERR_SOCKET",
+  ].includes(String(cause.code))
 }
 
 export class AITransportError extends Error {
@@ -38,62 +51,109 @@ export class AITransportError extends Error {
 }
 
 export class OpenAICompatibleClient implements AIClient {
-  constructor(private readonly options: OpenAIClientOptions) {
+  private readonly endpoint: string
+  private readonly headers: Headers
+
+  private readonly options: OpenAIClientOptions
+
+  constructor(options: OpenAIClientOptions) {
+    this.options = {
+      ...options,
+      ...(options.prices ? { prices: { ...options.prices } } : {}),
+      ...(options.excludedModels ? { excludedModels: [...options.excludedModels] } : {}),
+    }
     const url = new URL(options.baseUrl)
     if (
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
       url.password ||
-      url.search ||
-      url.hash
+      options.baseUrl.includes("?") ||
+      options.baseUrl.includes("#")
     ) {
       throw new Error("AI base URL must be an HTTP(S) URL without credentials, query or fragment")
     }
-    if (!options.apiKey || !options.model) throw new Error("AI key and model are required")
+    if (!options.apiKey.trim() || !options.model.trim())
+      throw new Error("AI key and model are required")
+    try {
+      if ([...options.apiKey].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+        throw new Error("Invalid header")
+      this.headers = new Headers({
+        Authorization: `Bearer ${options.apiKey}`,
+        "Content-Type": "application/json",
+      })
+    } catch {
+      throw new AITransportError("Invalid AI request headers", false)
+    }
+    if (
+      options.prices &&
+      [options.prices.input, options.prices.output].some(
+        (rate) => !Number.isFinite(rate) || rate < 0
+      )
+    )
+      throw new Error("Invalid AI token pricing")
+    url.pathname = `${url.pathname.replace(/\/+$/, "")}/chat/completions`
+    this.endpoint = url.href
   }
 
   async complete(request: AICompletionRequest): Promise<AICompletionResponse> {
     const timeout = AbortSignal.timeout(this.options.timeoutMs ?? 30_000)
-    const response = await (this.options.fetch ?? globalThis.fetch)(
-      `${this.options.baseUrl.replace(/\/+$/, "")}/chat/completions`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.options.apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: request.model ?? this.options.model,
-          messages: [
-            { role: "system", content: request.system },
-            { role: "user", content: request.user },
-          ],
-          max_tokens: request.maxTokens ?? 1024,
-          stream: false,
-          ...(this.options.excludedModels
-            ? { plugins: [{ id: "auto-router", excluded_models: this.options.excludedModels }] }
-            : {}),
-          ...(this.options.maxPrice
-            ? { provider: { max_price: this.options.maxPrice }, reasoning: { enabled: false } }
-            : {}),
-        }),
-        signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
-        // Never forward bearer credentials across redirects.
-        redirect: "error",
-      }
-    ).catch(() => {
-      throw new AITransportError("AI completion network failure", !request.signal?.aborted)
+    const model = request.model ?? this.options.model
+    const response = await (this.options.fetch ?? globalThis.fetch)(this.endpoint, {
+      method: "POST",
+      headers: this.headers,
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: request.system },
+          { role: "user", content: request.user },
+        ],
+        max_tokens: request.maxTokens ?? 1024,
+        stream: false,
+        ...(model === "openrouter/auto" && this.options.excludedModels
+          ? { plugins: [{ id: "auto-router", excluded_models: this.options.excludedModels }] }
+          : {}),
+      }),
+      signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
+      // Never forward bearer credentials across redirects.
+      redirect: "manual",
+    }).catch((error: unknown) => {
+      throw new AITransportError(
+        "AI completion network failure",
+        !request.signal?.aborted && (timeout.aborted || retryableFetchFailure(error))
+      )
     })
     // Do not include provider response bodies: they may contain sensitive input.
-    if (!response.ok)
+    if (!response.ok) {
+      // Discard without exposing upstream bodies; cleanup cannot replace the status error.
+      try {
+        void response.body?.cancel().catch(() => {})
+      } catch {
+        // Custom transports may throw synchronously during cleanup.
+      }
       throw new AITransportError(
         `AI completion HTTP ${response.status}`,
         response.status === 408 || response.status === 429 || response.status >= 500
       )
-    return this.parseResponse(await response.json(), request.model ?? this.options.model)
+    }
+    let body: string
+    try {
+      body = await response.text()
+    } catch (error: unknown) {
+      throw new AITransportError(
+        "AI completion body read failure",
+        !request.signal?.aborted && (timeout.aborted || retryableFetchFailure(error))
+      )
+    }
+    let raw: unknown
+    try {
+      raw = JSON.parse(body) as unknown
+    } catch {
+      throw new AITransportError("Invalid AI completion JSON", false)
+    }
+    return this.parseResponse(raw)
   }
 
-  private parseResponse(raw: unknown, requestedModel: string): AICompletionResponse {
+  private parseResponse(raw: unknown): AICompletionResponse {
     if (isRecord(raw) && raw.error)
       throw new AITransportError("AI completion returned an error", false)
     const choice = isRecord(raw) && Array.isArray(raw.choices) ? raw.choices[0] : undefined
@@ -112,14 +172,19 @@ export class OpenAICompatibleClient implements AIClient {
     const inputTokens = tokenCount(usage.prompt_tokens)
     const outputTokens = tokenCount(usage.completion_tokens)
     const prices = this.options.prices
+    const costUsd = prices
+      ? (inputTokens * prices.input + outputTokens * prices.output) / 1_000_000
+      : undefined
+    if (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0))
+      throw new Error("Invalid AI completion cost")
     return {
       text: message.content,
       usage: { inputTokens, outputTokens },
       provider: this.options.provider ?? "openai-compatible",
-      model: isRecord(raw) && typeof raw.model === "string" ? raw.model : requestedModel,
-      ...(prices
-        ? { costUsd: (inputTokens * prices.input + outputTokens * prices.output) / 1_000_000 }
+      ...(isRecord(raw) && typeof raw.model === "string" && raw.model.trim()
+        ? { model: raw.model }
         : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
     }
   }
 }

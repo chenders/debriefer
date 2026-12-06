@@ -59,9 +59,14 @@ new guarded-budget guarantee. Library routing is usable for callers providing
 their own spending policy, not evidence of operational server routing.
 
 Unknown library cost is **unaccounted**, not free: `AICompletionResponse.costUsd`
-is absent unless pricing is supplied. Generic synthesis retains the numeric
+is absent unless pricing is supplied and complete observed token usage is valid.
+Missing or incomplete token usage is rejected, not reported as measured zero.
+Generic synthesis retains the numeric
 contract's zero placeholder and emits `ai.cost_unknown`; do not use that zero
-to assert an enforced spending cap. Actual response model and tokens are retained.
+to assert an enforced spending cap. Reported response models and tokens are retained;
+requested aliases are not substituted for missing transport model observations.
+Redirects are refused without failover; eligible body I/O failures can fail over,
+but malformed JSON cannot. Observational telemetry cannot change inference outcomes.
 
 OpenRouter's `openrouter/auto` dynamically selects a model and **may select an
 Anthropic model unless request/account/router policy excludes it**. The client

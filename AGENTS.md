@@ -487,6 +487,23 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
   environment-default tests and restore them afterward; unavailable paths use
   explicit `provider: "off"`. Custom injected clients must bypass environment
   parsing. Never let developer credentials silently select a live test route.
+- **Transport contract regressions** — exercise per-call routing overrides,
+  redirects, body-read failures, missing usage, cancellation and throwing/rejecting
+  telemetry. Apply policy to the effective request, not just constructor defaults;
+  never treat missing observations as measured zero or parser text as safe telemetry.
+  Trace these contracts through callbacks, synthesis outputs and telemetry, not
+  only transport returns. Validate programmatic policy, headers and pricing before
+  dispatch; discard non-success bodies without changing the original outcome.
+  Fetch and body-read retries require recognized transient transport codes or
+  timeout; decoder/policy/unclassified errors are not failover permission. Validate
+  actual prefixed headers and reject control bytes before any transport dispatch.
+  Omit unused price-guard APIs rather than implying an unproved spending ceiling.
+  App routes must assess and use the same startup policy snapshot; test mutation
+  of caller-owned configuration. Apply header validation to every factory branch.
+  Callback tests cover malformed successful output, not just rejected completions;
+  parse whole scalars, never numeric prefixes or arbitrary character-stripped answers.
+  Snapshot caller-owned nested pricing/exclusion options before dispatch.
+  Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the
   latter widens to `Mock<Procedure>` in vitest 4+ and stops assigning to a

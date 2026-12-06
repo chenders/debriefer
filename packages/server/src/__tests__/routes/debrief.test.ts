@@ -46,6 +46,7 @@ vi.mock("@debriefer/ai", async (importOriginal) => ({
 import { createDebriefRouter } from "../../routes/debrief.js"
 import { ResearchOrchestrator, NoopSynthesizer, ReliabilityTier } from "@debriefer/core"
 import { ClaudeSynthesizer } from "@debriefer/ai"
+import * as sourceRegistry from "../../source-registry.js"
 import type { ServerConfig } from "../../config.js"
 
 // ============================================================================
@@ -221,10 +222,30 @@ describe("POST /api/debrief — success", () => {
 // ============================================================================
 
 describe("POST /api/debrief — synthesis errors", () => {
+  it.each([
+    { provider: "anthropic" as const, anthropicApiKey: "example\ninvalid" },
+    { provider: "" as never, anthropicApiKey: "example" },
+  ])("refuses invalid programmatic Anthropic configuration before sources", async (ai) => {
+    const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+    try {
+      const res = await request(createApp({ ...baseConfig, ai }))
+        .post("/api/debrief")
+        .send({ name: "Test" })
+      expect(res.status).toBe(400)
+      expect(res.body.code).toBe("synthesis_unavailable")
+      expect(createSources).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      createSources.mockRestore()
+      fetch.mockRestore()
+    }
+  })
   it.each(["lan", "openrouter"] as const)(
     "rejects finite-budget %s synthesis before dispatch or inference",
     async (provider) => {
-      const fetch = vi.spyOn(globalThis, "fetch")
+      const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+      const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
       try {
         const res = await request(
           createApp({
@@ -243,9 +264,11 @@ describe("POST /api/debrief — synthesis errors", () => {
         expect(res.body.code).toBe("synthesis_unavailable")
         expect(res.body.reasons).toContain("shared_dive_reservation_missing")
         expect(ResearchOrchestrator).not.toHaveBeenCalled()
+        expect(createSources).not.toHaveBeenCalled()
         expect(fetch).not.toHaveBeenCalled()
       } finally {
         fetch.mockRestore()
+        createSources.mockRestore()
       }
     }
   )
