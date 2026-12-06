@@ -84,6 +84,7 @@ describe("citedPagesForFinding", () => {
     )
     expect(pages).toEqual([
       { url: "https://example.com/a", title: "A", text: "Alpha passage" },
+      { url: "https://example.com/b", title: "https://example.com/b", text: "missing title" },
       { url: "https://example.com/d", title: "D", text: "Delta passage" },
     ])
   })
@@ -95,6 +96,23 @@ describe("citedPagesForFinding", () => {
 })
 
 describe("buildSynthesisPrompt page provenance", () => {
+  it("rejects raw whitespace citations across legacy and page URL paths", () => {
+    const item = finding({
+      url: "https://example.com/\ninjected",
+      metadata: {
+        urls: [" https://example.com/a", "https://example.com/\tb"],
+        pages: [
+          { url: "https://example.com/\rpage", title: "bad", text: "bad" },
+          { url: "https://EXAMPLE.com/safe", title: "", text: "untitled evidence" },
+        ],
+      },
+    })
+    expect(citationUrlsForFinding(item)).toEqual(["https://example.com/safe"])
+    const prompt = buildSynthesisPrompt({ id: "1", name: "Solo" }, [item])
+    expect(prompt.user).toContain("Title: https://example.com/safe\nPassage:\nuntitled evidence")
+    expect(prompt.user).not.toContain("injected")
+    expect(prompt.system).toContain("Identity match is unknown")
+  })
   it("maps two pages to their own exact passage and URL", () => {
     const prompt = buildSynthesisPrompt({ id: "1", name: "Solo" }, [
       finding({

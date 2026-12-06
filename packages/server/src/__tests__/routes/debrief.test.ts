@@ -115,6 +115,13 @@ describe("POST /api/debrief — validation", () => {
 // ============================================================================
 
 describe("POST /api/debrief — success", () => {
+  it("rejects malformed Unicode hints before research", async () => {
+    const res = await request(createApp(baseConfig))
+      .post("/api/debrief")
+      .send({ name: "Example", synthesis: false, context: { searchHints: ["broken\ud800"] } })
+    expect(res.status).toBe(400)
+    expect(ResearchOrchestrator).not.toHaveBeenCalled()
+  })
   it("passes validated public identity context to research", async () => {
     const context = { companyDomain: "example.com", searchHints: ["Example Company"] }
     const res = await request(createApp())

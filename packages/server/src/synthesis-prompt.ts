@@ -7,7 +7,7 @@ const JSON_SUFFIX =
   '\nRespond ONLY with a valid JSON object: { "summary": "your synthesized summary" }'
 
 function isHttpUrl(value: unknown): value is string {
-  if (typeof value !== "string" || value.trim().length === 0) return false
+  if (typeof value !== "string" || value.length === 0 || /\s/u.test(value)) return false
   try {
     const url = new URL(value)
     return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
@@ -32,10 +32,15 @@ export function citedPagesForFinding(finding: ScoredFinding): CitedPage[] {
     if (!page || typeof page !== "object") continue
     const { url, title, text } = page as Record<string, unknown>
     if (!isHttpUrl(url) || seen.has(url)) continue
-    if (typeof title !== "string" || title.trim().length === 0) continue
     if (typeof text !== "string" || text.trim().length === 0) continue
-    seen.add(url)
-    out.push({ url, title, text })
+    const safeUrl = new URL(url).href
+    if (seen.has(safeUrl)) continue
+    seen.add(safeUrl)
+    out.push({
+      url: safeUrl,
+      title: typeof title === "string" && title.trim() ? title : safeUrl,
+      text,
+    })
   }
   return out
 }
@@ -43,14 +48,17 @@ export function citedPagesForFinding(finding: ScoredFinding): CitedPage[] {
 /** Prefer finding.url, then valid pages and legacy metadata.urls; http(s) only. */
 export function citationUrlsForFinding(finding: ScoredFinding): string[] {
   const urls: string[] = []
-  if (isHttpUrl(finding.url)) urls.push(finding.url)
+  if (isHttpUrl(finding.url)) urls.push(new URL(finding.url).href)
   for (const page of citedPagesForFinding(finding)) {
     if (!urls.includes(page.url)) urls.push(page.url)
   }
   const metaUrls = finding.metadata?.urls
   if (Array.isArray(metaUrls)) {
     for (const candidate of metaUrls) {
-      if (isHttpUrl(candidate) && !urls.includes(candidate)) urls.push(candidate)
+      if (isHttpUrl(candidate)) {
+        const safeUrl = new URL(candidate).href
+        if (!urls.includes(safeUrl)) urls.push(safeUrl)
+      }
     }
   }
   return urls
@@ -124,7 +132,9 @@ export function buildSynthesisPrompt(
     system:
       (customPrompt ?? DEFAULT_SYNTHESIS_PROMPT) +
       "\nDistinguish supported claims, inferences, and unknowns." +
-      "\nJudge identity match against the supplied identity context as match, mismatch, or mixed." +
+      (Object.keys(identity).length > 0
+        ? "\nJudge identity match against the supplied identity context as match, mismatch, or mixed."
+        : "\nIdentity match is unknown when no identity context is supplied.") +
       "\nCite evidence using finding IDs and only the URLs supplied with each finding." +
       "\nWhen per-page evidence is supplied, attribute each claim only to the page that states it." +
       "\nDo not invent citations or identity facts." +

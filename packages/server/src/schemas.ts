@@ -18,6 +18,14 @@ const searchHintSchema = z
   .trim()
   .min(1, "Search hints must not be empty")
   .max(120, "Search hints must be at most 120 characters")
+  .refine(
+    (value) =>
+      [...value].every((char) => {
+        const code = char.charCodeAt(0)
+        return char.length === 2 || code < 0xd800 || code > 0xdfff
+      }),
+    "Search hints must contain well-formed Unicode"
+  )
 
 const subjectContextSchema = z
   .object({

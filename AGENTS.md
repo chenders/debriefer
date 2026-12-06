@@ -404,6 +404,11 @@ for defensive library normalization; web search preserves sanitized ordered
 `metadata.pages[{url,title,text}]` alongside legacy `metadata.urls`. Aggregate-only
 findings are explicitly marked as lacking page provenance. This does not activate
 routed HTTP inference, person validation, typed company extraction or manifests.
+Search dispatch and cache identity must use the same effective query, including
+public hints; test via `lookup()` with a real cache, not only direct fetch helpers.
+New page URLs must be credential-free, single-line HTTP(S); blank titles fall back
+to their page URL so mixed findings retain every usable passage. Bound hints by
+Unicode characters and reject or repair lone surrogates before query encoding.
 See `openspec/changes/company-synthesis-page-provenance/proposal.md`.
 
 ### Browser Package (`packages/browser/` — "@debriefer/browser")

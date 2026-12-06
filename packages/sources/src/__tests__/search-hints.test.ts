@@ -16,6 +16,15 @@ describe("publicSearchHints", () => {
     ).toEqual(["Company name"])
   })
 
+  it("preserves Unicode boundaries and repairs malformed hints", () => {
+    const hints = publicSearchHints({
+      id: "1",
+      name: "Example",
+      context: { searchHints: ["x".repeat(119) + "😀tail", "broken\ud800"] },
+    })
+    expect(hints).toEqual(["x".repeat(119) + "😀", "broken\ufffd"])
+    expect(() => hints.map(encodeURIComponent)).not.toThrow()
+  })
   it("bounds input count and length for library callers", () => {
     expect(
       publicSearchHints({

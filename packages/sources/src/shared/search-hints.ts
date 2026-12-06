@@ -8,8 +8,13 @@ export function publicSearchHints(subject: ResearchSubject): string[] {
     .slice(0, 8)
     .filter((hint): hint is string => typeof hint === "string")
     .map((hint) =>
-      [...hint.slice(0, 120)]
-        .map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char))
+      [...hint]
+        .slice(0, 120)
+        .map((char) => {
+          const code = char.charCodeAt(0)
+          if (char.length === 1 && code >= 0xd800 && code <= 0xdfff) return "\ufffd"
+          return code < 32 || code === 127 ? " " : char
+        })
         .join("")
         .trim()
     )

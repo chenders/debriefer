@@ -18,6 +18,7 @@ import { fetchPage } from "../shared/fetch-page.js"
 import { extractArticleContent } from "../shared/readability-extract.js"
 import { sanitizeSourceText } from "../shared/sanitize-text.js"
 import { publicSearchHints } from "../shared/search-hints.js"
+import { publicPageUrl } from "../shared/page-url.js"
 
 // ============================================================================
 // Types
@@ -125,6 +126,11 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
    */
   protected abstract performSearch(query: string, signal: AbortSignal): Promise<WebSearchResult[]>
 
+  /** Effective query is shared by lookup cache identity and search dispatch. */
+  override buildQuery(subject: ResearchSubject): string {
+    return [super.buildQuery(subject), ...publicSearchHints(subject)].join(" ")
+  }
+
   /**
    * Full search pipeline: search → score → fetch → extract → combine.
    *
@@ -138,8 +144,7 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
   ): Promise<RawFinding | null> {
     // 1. Build query and perform search. The server validates and bounds
     // searchHints; sources still normalize defensively for library callers.
-    const hints = publicSearchHints(subject)
-    const query = [this.buildQuery(subject), ...hints].join(" ")
+    const query = this.buildQuery(subject)
     const searchResults = await this.performSearch(query, signal)
 
     if (searchResults.length === 0) {
@@ -180,7 +185,7 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         if (text && text.length >= this.minContentLength) {
           extractedPages.push({
             url: result.url,
-            title: result.title ?? result.url,
+            title: result.title?.trim() || result.url,
             text,
           })
           linkCostUsd += this.estimatedCostPerQuery
@@ -209,7 +214,7 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
 
       extractedPages.push({
         url: actualUrl,
-        title: extracted.title ?? result.title ?? result.url,
+        title: extracted.title?.trim() || result.title?.trim() || actualUrl,
         text: extracted.text,
       })
       linkCostUsd += this.estimatedCostPerQuery
@@ -241,7 +246,10 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         linksFollowed: linksAttempted,
         pagesExtracted: extractedPages.length,
         urls: sanitizedPages.map((page) => page.url),
-        pages: sanitizedPages.map(({ url, title, text }) => ({ url, title, text })),
+        pages: sanitizedPages.flatMap(({ url, title, text }) => {
+          const safeUrl = publicPageUrl(url)
+          return safeUrl ? [{ url: safeUrl, title, text }] : []
+        }),
       },
     }
   }
