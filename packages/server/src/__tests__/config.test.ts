@@ -5,8 +5,29 @@
  * API key splitting with empty-segment filtering, and authEnabled derivation.
  */
 
-import { describe, it, expect, afterEach, vi } from "vitest"
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest"
 import { loadConfig } from "../config.js"
+
+// Defaults must be independent of credentials and routing policy in the shell.
+beforeEach(() => {
+  for (const name of [
+    "PORT",
+    "DEBRIEFER_API_KEYS",
+    "DEFAULT_BUDGET",
+    "DEFAULT_MODEL",
+    "CORS_ORIGIN",
+    "DEBRIEFER_AI_PROVIDER",
+    "DEBRIEFER_AI_FALLBACK",
+    "DEBRIEFER_AI_BASE_URL",
+    "DEBRIEFER_AI_API_KEY",
+    "DEBRIEFER_AI_MODEL",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_MODEL",
+    "OPENROUTER_EXCLUDED_MODELS",
+    "ANTHROPIC_API_KEY",
+  ])
+    vi.stubEnv(name, undefined)
+})
 
 afterEach(() => {
   vi.unstubAllEnvs()

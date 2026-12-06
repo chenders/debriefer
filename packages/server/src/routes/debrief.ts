@@ -19,6 +19,7 @@ import type {
 import { debriefRequestSchema } from "../schemas.js"
 import { createSourcesWithCategory, VALID_CATEGORIES } from "../source-registry.js"
 import type { ServerConfig } from "../config.js"
+import { assessAICapabilities, synthesisUnavailableMessage } from "../ai-capabilities.js"
 
 /**
  * Creates the debrief router with access to server configuration.
@@ -28,6 +29,8 @@ import type { ServerConfig } from "../config.js"
  */
 export function createDebriefRouter(config: ServerConfig): Router {
   const router = Router()
+  const aiConfig = config.ai ?? { anthropicApiKey: config.anthropicApiKey }
+  const capabilities = assessAICapabilities(aiConfig)
 
   router.post("/debrief", async (req: Request, res: Response) => {
     try {
@@ -57,6 +60,16 @@ export function createDebriefRouter(config: ServerConfig): Router {
         }
       }
 
+      // Reject unavailable synthesis before constructing or dispatching sources.
+      if (synthesis && !capabilities.synthesisAvailable) {
+        res.status(400).json({
+          error: synthesisUnavailableMessage(capabilities),
+          code: "synthesis_unavailable",
+          reasons: [...capabilities.configurationErrors, ...capabilities.missingBounds],
+        })
+        return
+      }
+
       // 3. Create sources and filter to available
       const tagged = createSourcesWithCategory(categories)
       const available = tagged.filter(({ source }) => source.isAvailable())
@@ -72,7 +85,7 @@ export function createDebriefRouter(config: ServerConfig): Router {
       let synthesizer: Synthesizer<ResearchSubject, unknown>
 
       if (synthesis) {
-        if (!config.anthropicApiKey) {
+        if (!aiConfig.anthropicApiKey) {
           res.status(400).json({
             error: "Synthesis requires ANTHROPIC_API_KEY to be configured on the server",
           })
@@ -102,7 +115,7 @@ export function createDebriefRouter(config: ServerConfig): Router {
             }
             throw new Error("Synthesis response missing required 'summary' string field")
           },
-          apiKey: config.anthropicApiKey,
+          apiKey: aiConfig.anthropicApiKey,
         })
       } else {
         synthesizer = new NoopSynthesizer<ResearchSubject>()

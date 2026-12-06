@@ -108,13 +108,16 @@ export interface AIDefaults {
  */
 export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
   const { researchGoal, telemetry, fallbackToHeuristics = true } = options
-  // An explicit legacy apiKey opts into Anthropic unless a provider policy was supplied.
-  const config =
-    options.apiKey && !options.providerConfig
-      ? { provider: "anthropic" as const, anthropicApiKey: options.apiKey }
-      : (options.providerConfig ?? loadAIProviderConfig())
-  // Partial policy is an error, not permission to silently switch providers.
-  const client = options.client ?? createAIClient(config, telemetry)
+  // A custom client bypasses environment policy entirely. Partial policy remains an
+  // error when constructing a client, never permission to silently switch providers.
+  const client =
+    options.client ??
+    createAIClient(
+      options.apiKey && !options.providerConfig
+        ? { provider: "anthropic" as const, anthropicApiKey: options.apiKey }
+        : (options.providerConfig ?? loadAIProviderConfig()),
+      telemetry
+    )
   // If unavailable, log via telemetry and return passthrough callbacks
   if (!client) {
     telemetry?.recordEvent("ai.unavailable", {

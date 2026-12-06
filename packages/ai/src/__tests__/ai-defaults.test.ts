@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 // vitest 4 widened `ReturnType<typeof vi.fn>` to Mock<Procedure>, which is no
 // longer assignable to a specific signature. Parameterise Mock<> instead.
 import type { Mock } from "vitest"
@@ -418,14 +418,28 @@ describe("createAIPersonValidator", () => {
 // ============================================================================
 
 describe("createAIDefaults", () => {
-  const originalEnv = process.env.ANTHROPIC_API_KEY
-
   beforeEach(() => {
-    if (originalEnv === undefined) {
-      delete process.env.ANTHROPIC_API_KEY
-    } else {
-      process.env.ANTHROPIC_API_KEY = originalEnv
-    }
+    for (const name of [
+      "ANTHROPIC_API_KEY",
+      "DEBRIEFER_AI_PROVIDER",
+      "DEBRIEFER_AI_FALLBACK",
+      "DEBRIEFER_AI_BASE_URL",
+      "DEBRIEFER_AI_API_KEY",
+      "OPENROUTER_API_KEY",
+    ])
+      vi.stubEnv(name, undefined)
+  })
+
+  afterEach(() => vi.unstubAllEnvs())
+
+  it("bypasses malformed ambient policy when a custom client is supplied", async () => {
+    vi.stubEnv("DEBRIEFER_AI_PROVIDER", "invalid")
+    vi.stubEnv("DEBRIEFER_AI_FALLBACK", "invalid")
+    const client = mockClient("[0]")
+    const ai = createAIDefaults({ client })
+    expect(ai.isAvailable).toBe(true)
+    expect(await ai.sectionFilter(testSections, "text")).toEqual([testSections[0]])
+    expect(client.complete).toHaveBeenCalledOnce()
   })
 
   it("reports routed unavailability as a bounded, non-echoing reason", () => {
@@ -488,7 +502,7 @@ describe("createAIDefaults", () => {
   })
 
   it("reports available when API key is set", () => {
-    process.env.ANTHROPIC_API_KEY = "test-key"
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key")
     const ai = createAIDefaults()
 
     expect(ai.isAvailable).toBe(true)
