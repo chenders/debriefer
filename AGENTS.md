@@ -476,7 +476,9 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
   Omit unused price-guard APIs rather than implying an unproved spending ceiling.
   App routes must assess and use the same startup policy snapshot; test mutation
   of caller-owned configuration. Apply header validation to every factory branch.
-  Callback tests cover malformed successful output, not just rejected completions.
+  Callback tests cover malformed successful output, not just rejected completions;
+  parse whole scalars, never numeric prefixes or arbitrary character-stripped answers.
+  Snapshot caller-owned nested pricing/exclusion options before dispatch.
   Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the

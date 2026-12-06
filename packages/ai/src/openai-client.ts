@@ -54,7 +54,14 @@ export class OpenAICompatibleClient implements AIClient {
   private readonly endpoint: string
   private readonly headers: Headers
 
-  constructor(private readonly options: OpenAIClientOptions) {
+  private readonly options: OpenAIClientOptions
+
+  constructor(options: OpenAIClientOptions) {
+    this.options = {
+      ...options,
+      ...(options.prices ? { prices: { ...options.prices } } : {}),
+      ...(options.excludedModels ? { excludedModels: [...options.excludedModels] } : {}),
+    }
     const url = new URL(options.baseUrl)
     if (
       !["http:", "https:"].includes(url.protocol) ||

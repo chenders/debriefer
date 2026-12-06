@@ -23,6 +23,7 @@ it.each([
   { text: "true", fallback: false, expected: true },
   { text: "unknown", fallback: true, expected: true },
   { text: "unknown", fallback: false, expected: false },
+  { text: "false (60%)", fallback: true, expected: true },
 ])(
   "distinguishes invalid person output from a negative answer: %j",
   async ({ text, fallback, expected }) => {
@@ -33,14 +34,50 @@ it.each([
       fallbackToHeuristics: fallback,
     })
     expect(await validate("Article", { id: "1", name: "Example" })).toBe(expected)
-    expect(telemetry.recordEvent).toHaveBeenCalledTimes(text === "unknown" ? 1 : 0)
+    expect(telemetry.recordEvent).toHaveBeenCalledTimes(
+      ["unknown", "false (60%)"].includes(text) ? 1 : 0
+    )
   }
 )
 
+it("uses fallback for a malformed successful confidence scalar", async () => {
+  const client = {
+    complete: vi
+      .fn()
+      .mockResolvedValue({ text: "1/10", usage: { inputTokens: 1, outputTokens: 1 } }),
+  }
+  expect(
+    await createAIDefaults({ client }).confidenceScorer("Article", { id: "1", name: "Example" })
+  ).toBe(0.5)
+})
+it("snapshots caller-owned rates and exclusions", async () => {
+  const prices = { input: 1, output: 2 }
+  const excludedModels = ["anthropic/*"]
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(
+      new Response(JSON.stringify({ ...raw, usage: { prompt_tokens: 12, completion_tokens: 7 } }))
+    )
+  const client = new OpenAICompatibleClient({
+    baseUrl: "https://example.com/v1",
+    apiKey: "example",
+    model: "openrouter/auto",
+    prices,
+    excludedModels,
+    fetch,
+  })
+  prices.input = -1
+  excludedModels.length = 0
+  expect((await client.complete({ system: "s", user: "u" })).costUsd).toBe(0.000026)
+  expect(JSON.parse(fetch.mock.calls[0][1].body).plugins[0].excluded_models).toEqual([
+    "anthropic/*",
+  ])
+})
 it("rejects malformed credentials before any network or fallback", () => {
   const fetch = vi.fn()
   vi.stubGlobal("fetch", fetch)
-  expect(() => createAIClient({ ...config, lanApiKey: "example\ninvalid" })).toThrow(
+  const invalidHeaderValue = ["example", "invalid"].join(String.fromCharCode(10))
+  expect(() => createAIClient({ ...config, lanApiKey: invalidHeaderValue })).toThrow(
     /^Invalid AI request headers$/
   )
   expect(fetch).not.toHaveBeenCalled()
