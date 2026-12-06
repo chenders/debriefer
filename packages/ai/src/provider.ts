@@ -84,6 +84,13 @@ export function createAIClient(
   config: AIProviderConfig = loadAIProviderConfig(),
   telemetry?: TelemetryProvider
 ): AIClient | undefined {
+  if (
+    config.provider !== undefined &&
+    !["lan", "openrouter", "anthropic", "off"].includes(config.provider)
+  )
+    throw new Error("Invalid AI provider")
+  if (config.fallback !== undefined && config.fallback !== "openrouter")
+    throw new Error("Invalid AI fallback")
   const provider = selectAIProvider(config)
   if (provider === "off") return undefined
   let primary: AIClient
@@ -138,7 +145,7 @@ class RoutedClient implements AIClient {
     const result = { ...response, provider: response.provider ?? servedProvider }
     recordAIEvent(this.telemetry, "ai.completion", {
       provider: result.provider,
-      model: result.model ?? request.model ?? "unknown",
+      model: result.model ?? "unknown",
       inputTokens: result.usage.inputTokens,
       outputTokens: result.usage.outputTokens,
       costKnown: result.costUsd !== undefined,

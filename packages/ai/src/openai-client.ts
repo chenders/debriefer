@@ -38,6 +38,7 @@ export class AITransportError extends Error {
 
 export class OpenAICompatibleClient implements AIClient {
   private readonly endpoint: string
+  private readonly headers: Headers
 
   constructor(private readonly options: OpenAIClientOptions) {
     const url = new URL(options.baseUrl)
@@ -52,6 +53,21 @@ export class OpenAICompatibleClient implements AIClient {
     }
     if (!options.apiKey.trim() || !options.model.trim())
       throw new Error("AI key and model are required")
+    try {
+      this.headers = new Headers({
+        Authorization: `Bearer ${options.apiKey}`,
+        "Content-Type": "application/json",
+      })
+    } catch {
+      throw new AITransportError("Invalid AI request headers", false)
+    }
+    if (
+      options.prices &&
+      [options.prices.input, options.prices.output].some(
+        (rate) => !Number.isFinite(rate) || rate < 0
+      )
+    )
+      throw new Error("Invalid AI token pricing")
     url.pathname = `${url.pathname.replace(/\/+$/, "")}/chat/completions`
     this.endpoint = url.href
   }
@@ -61,10 +77,7 @@ export class OpenAICompatibleClient implements AIClient {
     const model = request.model ?? this.options.model
     const response = await (this.options.fetch ?? globalThis.fetch)(this.endpoint, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${this.options.apiKey}`,
-        "Content-Type": "application/json",
-      },
+      headers: this.headers,
       body: JSON.stringify({
         model,
         messages: [
@@ -87,11 +100,18 @@ export class OpenAICompatibleClient implements AIClient {
       throw new AITransportError("AI completion network failure", !request.signal?.aborted)
     })
     // Do not include provider response bodies: they may contain sensitive input.
-    if (!response.ok)
+    if (!response.ok) {
+      // Discard without exposing upstream bodies; cleanup cannot replace the status error.
+      try {
+        void response.body?.cancel().catch(() => {})
+      } catch {
+        // Custom transports may throw synchronously during cleanup.
+      }
       throw new AITransportError(
         `AI completion HTTP ${response.status}`,
         response.status === 408 || response.status === 429 || response.status >= 500
       )
+    }
     let body: string
     try {
       body = await response.text()
@@ -126,6 +146,11 @@ export class OpenAICompatibleClient implements AIClient {
     const inputTokens = tokenCount(usage.prompt_tokens)
     const outputTokens = tokenCount(usage.completion_tokens)
     const prices = this.options.prices
+    const costUsd = prices
+      ? (inputTokens * prices.input + outputTokens * prices.output) / 1_000_000
+      : undefined
+    if (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0))
+      throw new Error("Invalid AI completion cost")
     return {
       text: message.content,
       usage: { inputTokens, outputTokens },
@@ -133,9 +158,7 @@ export class OpenAICompatibleClient implements AIClient {
       ...(isRecord(raw) && typeof raw.model === "string" && raw.model.trim()
         ? { model: raw.model }
         : {}),
-      ...(prices
-        ? { costUsd: (inputTokens * prices.input + outputTokens * prices.output) / 1_000_000 }
-        : {}),
+      ...(costUsd !== undefined ? { costUsd } : {}),
     }
   }
 }

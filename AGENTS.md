@@ -467,6 +467,9 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
   redirects, body-read failures, missing usage, cancellation and throwing/rejecting
   telemetry. Apply policy to the effective request, not just constructor defaults;
   never treat missing observations as measured zero or parser text as safe telemetry.
+  Trace these contracts through callbacks, synthesis outputs and telemetry, not
+  only transport returns. Validate programmatic policy, headers and pricing before
+  dispatch; discard non-success bodies without changing the original outcome.
   Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the

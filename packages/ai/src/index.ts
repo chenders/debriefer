@@ -12,6 +12,7 @@
 import type { ResearchSubject, TelemetryProvider } from "@debriefer/core"
 import type { AsyncSectionFilter, WebSearchResult, WikipediaSection } from "@debriefer/sources"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import { createAIClient, loadAIProviderConfig } from "./provider.js"
 import type { AIProviderConfig } from "./provider.js"
 import { createAISectionFilter } from "./section-filter.js"
@@ -120,7 +121,7 @@ export function createAIDefaults(options: AIDefaultsOptions = {}): AIDefaults {
     )
   // If unavailable, log via telemetry and return passthrough callbacks
   if (!client) {
-    telemetry?.recordEvent("ai.unavailable", {
+    recordAIEvent(telemetry, "ai.unavailable", {
       reason: "No AI provider configured. AI features disabled — using heuristic fallbacks.",
     })
     return {

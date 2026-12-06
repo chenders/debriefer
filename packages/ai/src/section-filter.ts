@@ -8,6 +8,7 @@
 import type { WikipediaSection } from "@debriefer/sources"
 import { stripMarkdownCodeFences } from "@debriefer/core"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { TelemetryProvider } from "@debriefer/core"
 
 /**
@@ -58,10 +59,10 @@ export function createAISectionFilter(options: {
 
       const selected = sections.filter((s) => validIndices.has(s.index))
       return selected.length > 0 ? selected : sections
-    } catch (error) {
-      telemetry?.recordEvent("ai.call_failed", {
+    } catch {
+      recordAIEvent(telemetry, "ai.call_failed", {
         callback: "sectionFilter",
-        error: error instanceof Error ? error.message : String(error),
+        error: "AI section callback failed",
         fallback: fallbackToHeuristics,
       })
 

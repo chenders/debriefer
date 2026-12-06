@@ -9,6 +9,7 @@ import type { ResearchSubject } from "@debriefer/core"
 import { stripMarkdownCodeFences } from "@debriefer/core"
 import type { WebSearchResult } from "@debriefer/sources"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { TelemetryProvider } from "@debriefer/core"
 
 /**
@@ -75,10 +76,10 @@ export function createAILinkSelector(options: {
       }
 
       return reordered
-    } catch (error) {
-      telemetry?.recordEvent("ai.call_failed", {
+    } catch {
+      recordAIEvent(telemetry, "ai.call_failed", {
         callback: "linkSelector",
-        error: error instanceof Error ? error.message : String(error),
+        error: "AI link callback failed",
         fallback: fallbackToHeuristics,
       })
 

@@ -7,6 +7,7 @@
 
 import type { ResearchSubject } from "@debriefer/core"
 import type { AIClient } from "./ai-client.js"
+import { recordAIEvent } from "./telemetry.js"
 import type { TelemetryProvider } from "@debriefer/core"
 
 /**
@@ -62,10 +63,10 @@ export function createAIPersonValidator(options: {
         .toLowerCase()
         .replace(/[^a-z]/g, "")
       return answer === "true" || answer === "yes"
-    } catch (error) {
-      telemetry?.recordEvent("ai.call_failed", {
+    } catch {
+      recordAIEvent(telemetry, "ai.call_failed", {
         callback: "personValidator",
-        error: error instanceof Error ? error.message : String(error),
+        error: "AI person callback failed",
         fallback: fallbackToHeuristics,
       })
 

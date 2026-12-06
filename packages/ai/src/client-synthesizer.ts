@@ -35,6 +35,7 @@ export class ClientSynthesizer<TSubject extends ResearchSubject, TOutput> implem
     const prompt = this.options.promptBuilder(subject, sorted)
     const response = await this.options.client.complete({
       ...prompt,
+      system: options.systemPrompt ?? prompt.system,
       model: options.model ?? this.options.defaultModel,
       maxTokens: options.maxTokens ?? 4096,
     })
@@ -49,7 +50,7 @@ export class ClientSynthesizer<TSubject extends ResearchSubject, TOutput> implem
     if (response.costUsd === undefined) {
       recordAIEvent(this.options.telemetry, "ai.cost_unknown", {
         provider: response.provider ?? "unknown",
-        model: response.model ?? this.options.defaultModel,
+        model: response.model ?? "unknown",
       })
     }
     return {
@@ -59,7 +60,7 @@ export class ClientSynthesizer<TSubject extends ResearchSubject, TOutput> implem
       costUsd: response.costUsd ?? 0,
       inputTokens: response.usage.inputTokens,
       outputTokens: response.usage.outputTokens,
-      model: response.model ?? options.model ?? this.options.defaultModel,
+      model: response.model ?? "unknown",
     }
   }
 }
