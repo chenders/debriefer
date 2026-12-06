@@ -5,6 +5,9 @@
  * can depend on a typed config object rather than raw `process.env` lookups.
  */
 
+import { loadAIProviderConfig, defaultAIModel, selectAIProvider } from "@debriefer/ai"
+import type { AIProviderConfig } from "@debriefer/ai"
+
 export interface ServerConfig {
   port: number
   apiKeys: string[]
@@ -13,13 +16,15 @@ export interface ServerConfig {
   defaultModel: string
   anthropicApiKey: string | undefined
   corsOrigin: string | undefined
+  /** Shared synthesis/callback routing policy. Optional for legacy programmatic configs. */
+  ai?: AIProviderConfig
 }
 
 /**
  * Reads environment variables and returns a validated ServerConfig.
  *
  * - PORT: integer, default 8090
- * - DEBRIEFER_API_KEYS: comma-separated tokens, default []
+ * - DEBRIEFER_API_KEYS: bearer tokens separated by commas, default []
  * - DEFAULT_BUDGET: float, default 1.0
  * - DEFAULT_MODEL: string, default "claude-sonnet-4-20250514"
  * - ANTHROPIC_API_KEY: string or undefined
@@ -32,7 +37,13 @@ export function loadConfig(): ServerConfig {
     .map((k) => k.trim())
     .filter((k) => k.length > 0)
   const defaultBudget = safeParseFloat(process.env.DEFAULT_BUDGET, 1.0)
-  const defaultModel = process.env.DEFAULT_MODEL || "claude-sonnet-4-20250514"
+  const ai = loadAIProviderConfig()
+  const provider = selectAIProvider(ai)
+  const defaultModel =
+    process.env.DEFAULT_MODEL ||
+    (provider === "anthropic" || provider === "off"
+      ? "claude-sonnet-4-20250514"
+      : defaultAIModel(ai))
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY || undefined
   const corsOrigin = process.env.CORS_ORIGIN || undefined
 
@@ -44,6 +55,7 @@ export function loadConfig(): ServerConfig {
     defaultModel,
     anthropicApiKey,
     corsOrigin,
+    ai,
   }
 }
 

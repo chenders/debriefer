@@ -9,7 +9,7 @@ import express from "express"
 import cors from "cors"
 import { loadConfig, type ServerConfig } from "./config.js"
 import { createAuthMiddleware } from "./middleware/auth.js"
-import { healthRouter } from "./routes/health.js"
+import { createHealthRouter } from "./routes/health.js"
 import { sourcesRouter } from "./routes/sources.js"
 import { createDebriefRouter } from "./routes/debrief.js"
 
@@ -20,7 +20,19 @@ import { createDebriefRouter } from "./routes/debrief.js"
  * then wires up CORS, JSON parsing, auth, API routes, and a 404 fallback.
  */
 export function createApp(config?: ServerConfig): express.Express {
-  const resolvedConfig = config ?? loadConfig()
+  const suppliedConfig = config ?? loadConfig()
+  const resolvedConfig: ServerConfig = {
+    ...suppliedConfig,
+    apiKeys: [...suppliedConfig.apiKeys],
+    ai: suppliedConfig.ai
+      ? {
+          ...suppliedConfig.ai,
+          ...(suppliedConfig.ai.openrouterExcludedModels
+            ? { openrouterExcludedModels: [...suppliedConfig.ai.openrouterExcludedModels] }
+            : {}),
+        }
+      : undefined,
+  }
   const app = express()
 
   // Global middleware
@@ -29,7 +41,10 @@ export function createApp(config?: ServerConfig): express.Express {
   app.use(createAuthMiddleware(resolvedConfig.apiKeys))
 
   // API routes
-  app.use("/api", healthRouter)
+  app.use(
+    "/api",
+    createHealthRouter(resolvedConfig.ai ?? { anthropicApiKey: resolvedConfig.anthropicApiKey })
+  )
   app.use("/api", sourcesRouter)
   app.use("/api", createDebriefRouter(resolvedConfig))
 

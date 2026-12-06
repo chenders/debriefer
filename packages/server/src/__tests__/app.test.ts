@@ -35,13 +35,15 @@ vi.mock("@debriefer/core", async (importOriginal) => {
   }
 })
 
-vi.mock("@debriefer/ai", () => ({
+vi.mock("@debriefer/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@debriefer/ai")>()),
   ClaudeSynthesizer: vi.fn().mockImplementation(function () {
     return {}
   }),
 }))
 
 import { createApp } from "../app.js"
+import { ClaudeSynthesizer } from "@debriefer/ai"
 import type { ServerConfig } from "../config.js"
 
 const testConfig: ServerConfig = {
@@ -59,6 +61,30 @@ const testConfig: ServerConfig = {
 // ============================================================================
 
 describe("createApp — health", () => {
+  it("reports the app's configured provider only on the capability query", async () => {
+    const app = createApp({
+      ...testConfig,
+      ai: { provider: "openrouter", openrouterApiKey: "example-private" },
+    })
+    const plain = await request(app).get("/api/health")
+    expect(Object.keys(plain.body).sort()).toEqual(["status", "uptime", "version"])
+    const res = await request(app).get("/api/health?capabilities=1")
+    expect(res.body.ai.provider).toBe("openrouter")
+    expect(res.body.ai.synthesisAvailable).toBe(false)
+    expect(res.text).not.toContain("example-private")
+  })
+
+  it("uses one startup configuration snapshot for health and synthesis", async () => {
+    const ai = { provider: "anthropic" as const, anthropicApiKey: "example" }
+    const app = createApp({ ...testConfig, ai })
+    ai.anthropicApiKey = "example\ninvalid"
+    vi.mocked(ClaudeSynthesizer).mockClear()
+    const health = await request(app).get("/api/health?capabilities=1")
+    expect(health.body.ai.synthesisAvailable).toBe(true)
+    const result = await request(app).post("/api/debrief").send({ name: "Test" })
+    expect(result.status).toBe(200)
+    expect(ClaudeSynthesizer).toHaveBeenCalledWith(expect.objectContaining({ apiKey: "example" }))
+  })
   it("GET /api/health returns 200", async () => {
     const app = createApp(testConfig)
     const res = await request(app).get("/api/health")

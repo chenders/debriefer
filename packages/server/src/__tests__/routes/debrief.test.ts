@@ -36,13 +36,15 @@ vi.mock("@debriefer/core", async (importOriginal) => {
   }
 })
 
-vi.mock("@debriefer/ai", () => ({
+vi.mock("@debriefer/ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@debriefer/ai")>()),
   ClaudeSynthesizer: vi.fn().mockImplementation(function () {
     return {}
   }),
 }))
 
 import { createDebriefRouter } from "../../routes/debrief.js"
+import * as sourceRegistry from "../../source-registry.js"
 import { ResearchOrchestrator, NoopSynthesizer } from "@debriefer/core"
 import type { ServerConfig } from "../../config.js"
 
@@ -164,6 +166,89 @@ describe("POST /api/debrief — success", () => {
 // ============================================================================
 
 describe("POST /api/debrief — synthesis errors", () => {
+  it.each([
+    { provider: "anthropic" as const, anthropicApiKey: "example\ninvalid" },
+    { provider: "" as never, anthropicApiKey: "example" },
+  ])("refuses invalid programmatic Anthropic configuration before sources", async (ai) => {
+    const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+    try {
+      const res = await request(createApp({ ...baseConfig, ai }))
+        .post("/api/debrief")
+        .send({ name: "Test" })
+      expect(res.status).toBe(400)
+      expect(res.body.code).toBe("synthesis_unavailable")
+      expect(createSources).not.toHaveBeenCalled()
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      createSources.mockRestore()
+      fetch.mockRestore()
+    }
+  })
+  it.each(["lan", "openrouter"] as const)(
+    "rejects finite-budget %s synthesis before dispatch or inference",
+    async (provider) => {
+      const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network disabled"))
+      const createSources = vi.spyOn(sourceRegistry, "createSourcesWithCategory")
+      try {
+        const res = await request(
+          createApp({
+            ...baseConfig,
+            ai: {
+              provider,
+              lanBaseUrl: "http://example.com/v1",
+              lanApiKey: "example",
+              openrouterApiKey: "example",
+            },
+          })
+        )
+          .post("/api/debrief")
+          .send({ name: "Test" })
+        expect(res.status).toBe(400)
+        expect(res.body.code).toBe("synthesis_unavailable")
+        expect(res.body.reasons).toContain("shared_dive_reservation_missing")
+        expect(ResearchOrchestrator).not.toHaveBeenCalled()
+        expect(createSources).not.toHaveBeenCalled()
+        expect(fetch).not.toHaveBeenCalled()
+      } finally {
+        fetch.mockRestore()
+        createSources.mockRestore()
+      }
+    }
+  )
+
+  it("does not echo malformed configuration", async () => {
+    const res = await request(
+      createApp({
+        ...baseConfig,
+        ai: { provider: "lan", lanBaseUrl: "file:///tmp/example", lanApiKey: "example-private" },
+      })
+    )
+      .post("/api/debrief")
+      .send({ name: "Test" })
+    expect(res.status).toBe(400)
+    expect(res.body.code).toBe("synthesis_unavailable")
+    expect(res.body.reasons).toContain("lan_base_url_invalid")
+    expect(res.text).not.toContain("example-private")
+    expect(res.text).not.toContain("file:///tmp")
+  })
+
+  it("keeps Noop usable with unavailable routed configuration", async () => {
+    const res = await request(createApp({ ...baseConfig, ai: { provider: "lan" } }))
+      .post("/api/debrief")
+      .send({ name: "Test", synthesis: false })
+    expect(res.status).toBe(200)
+    expect(NoopSynthesizer).toHaveBeenCalled()
+  })
+
+  it("keeps explicit Anthropic configuration usable", async () => {
+    const res = await request(
+      createApp({ ...baseConfig, ai: { provider: "anthropic", anthropicApiKey: "example" } })
+    )
+      .post("/api/debrief")
+      .send({ name: "Test" })
+    expect(res.status).toBe(200)
+  })
   it("returns 400 when synthesis is true but no API key configured", async () => {
     const res = await request(createApp())
       .post("/api/debrief")

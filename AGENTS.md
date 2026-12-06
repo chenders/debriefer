@@ -376,6 +376,23 @@ filtering, confidence scoring, link selection, and person validation.
 `AIClient` is a provider interface — a consumer can supply a non-Anthropic
 implementation without touching the orchestrator.
 
+Additional AI modules: `OpenAICompatibleClient` (`openai-client.ts`) uses global
+fetch for chat completions; `provider.ts` exports `createAIClient`,
+`loadAIProviderConfig`, `selectAIProvider`, and `defaultAIModel`;
+`ClientSynthesizer` (`client-synthesizer.ts`) supports provider-neutral synthesis.
+`createAIDefaults` uses this factory unless a custom client is injected.
+Anthropic is never an automatic failover. OpenRouter auto exclusions are
+configurable defense-in-depth, not universal vendor exclusion.
+
+The HTTP server reports optional safe capabilities via `ai-capabilities.ts` and
+rejects unavailable synthesis before sources with HTTP 400 and
+`code: "synthesis_unavailable"`. LAN/OpenRouter synthesis remains fail-closed:
+source estimates do not prove a shared AI spending ceiling. `ai-budget.ts` is a
+refusal gate, not an activated spending adapter. Noop and deliberate Anthropic
+compatibility remain available; neither implies verified routed-budget enforcement.
+See the server README and
+`openspec/changes/ai-transport-capability-reporting/proposal.md`.
+
 ### Browser Package (`packages/browser/` — "@debriefer/browser")
 
 Browser stealth, CAPTCHA solving, authentication, and archive fallbacks.
@@ -442,6 +459,27 @@ using browser-based fetching, CAPTCHA solving, or archive fallbacks.
 - **Assert deeply** — verify payload contents, not just call counts
 - **Test all paths** — happy path, error handling, edge cases
 - **Mock HTTP** — never call real APIs in unit tests
+- **Isolate ambient AI policy** — stub provider credentials/routing variables for
+  environment-default tests and restore them afterward; unavailable paths use
+  explicit `provider: "off"`. Custom injected clients must bypass environment
+  parsing. Never let developer credentials silently select a live test route.
+- **Transport contract regressions** — exercise per-call routing overrides,
+  redirects, body-read failures, missing usage, cancellation and throwing/rejecting
+  telemetry. Apply policy to the effective request, not just constructor defaults;
+  never treat missing observations as measured zero or parser text as safe telemetry.
+  Trace these contracts through callbacks, synthesis outputs and telemetry, not
+  only transport returns. Validate programmatic policy, headers and pricing before
+  dispatch; discard non-success bodies without changing the original outcome.
+  Fetch and body-read retries require recognized transient transport codes or
+  timeout; decoder/policy/unclassified errors are not failover permission. Validate
+  actual prefixed headers and reject control bytes before any transport dispatch.
+  Omit unused price-guard APIs rather than implying an unproved spending ceiling.
+  App routes must assess and use the same startup policy snapshot; test mutation
+  of caller-owned configuration. Apply header validation to every factory branch.
+  Callback tests cover malformed successful output, not just rejected completions;
+  parse whole scalars, never numeric prefixes or arbitrary character-stripped answers.
+  Snapshot caller-owned nested pricing/exclusion options before dispatch.
+  Refusal tests stub network I/O and assert the pre-source-construction boundary.
 - **Test files**: `src/__tests__/*.test.ts` alongside source
 - Type mocks with `Mock<Iface["method"]>`, not `ReturnType<typeof vi.fn>` — the
   latter widens to `Mock<Procedure>` in vitest 4+ and stops assigning to a
