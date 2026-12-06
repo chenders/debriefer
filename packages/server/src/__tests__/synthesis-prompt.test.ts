@@ -96,6 +96,17 @@ describe("citedPagesForFinding", () => {
 })
 
 describe("buildSynthesisPrompt page provenance", () => {
+  it.each([{ searchHints: [] }, { searchHints: ["\u0001\u007f"] }])(
+    "marks unusable hint-only context unknown: %j",
+    ({ searchHints }) => {
+      const prompt = buildSynthesisPrompt({ id: "1", name: "Solo", context: { searchHints } }, [
+        finding(),
+      ])
+      expect(prompt.user).toContain("Identity context: none supplied")
+      expect(prompt.system).toContain("Identity match is unknown")
+      expect(prompt.system).not.toContain("as match, mismatch, or mixed")
+    }
+  )
   it("rejects raw whitespace citations across legacy and page URL paths", () => {
     const item = finding({
       url: "https://example.com/\ninjected",

@@ -185,7 +185,7 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         if (text && text.length >= this.minContentLength) {
           extractedPages.push({
             url: result.url,
-            title: result.title?.trim() || result.url,
+            title: result.title?.trim() || publicPageUrl(result.url) || "Untitled page",
             text,
           })
           linkCostUsd += this.estimatedCostPerQuery
@@ -214,7 +214,11 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
 
       extractedPages.push({
         url: actualUrl,
-        title: extracted.title?.trim() || result.title?.trim() || actualUrl,
+        title:
+          extracted.title?.trim() ||
+          result.title?.trim() ||
+          publicPageUrl(actualUrl) ||
+          "Untitled page",
         text: extracted.text,
       })
       linkCostUsd += this.estimatedCostPerQuery

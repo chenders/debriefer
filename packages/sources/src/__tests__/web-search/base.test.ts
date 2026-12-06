@@ -210,14 +210,18 @@ describe("WebSearchBase", () => {
       expect(search).toHaveBeenCalledTimes(2)
     })
 
-    it("omits unsafe URLs from new page metadata without changing legacy fields", async () => {
-      const url = "https://example:example@example.com/page"
-      const source = new TestSearchSource({ fetchPage: async () => longText("Evidence") })
-      source.searchResults = [makeSearchResult({ url })]
-      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
-      expect(result?.metadata?.pages).toEqual([])
-      expect(result?.metadata?.urls).toEqual([url])
-    })
+    it.each(["https://example:example@example.com/page", "https://example.com/\ninjected"])(
+      "omits unsafe generated titles and page URLs while preserving legacy fields: %j",
+      async (url) => {
+        const source = new TestSearchSource({ fetchPage: async () => longText("Evidence") })
+        source.searchResults = [makeSearchResult({ url, title: "" })]
+        const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+        expect(result?.metadata?.pages).toEqual([])
+        expect(result?.metadata?.urls).toEqual([url])
+        expect(result?.text).toContain("Untitled page")
+        expect(result?.text).not.toContain(url)
+      }
+    )
 
     it.each(["custom", "default"])("keeps untitled page evidence with %s fetch", async (mode) => {
       const source = new TestSearchSource(

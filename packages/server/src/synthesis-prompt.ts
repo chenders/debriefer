@@ -69,15 +69,22 @@ function publicIdentityContext(context: ResearchSubject["context"]): {
   searchHints?: string[]
 } {
   if (!context) return {}
+  const hints = Array.isArray(context.searchHints)
+    ? context.searchHints
+        .filter((hint): hint is string => typeof hint === "string")
+        .map((hint) =>
+          [...hint]
+            .map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char))
+            .join("")
+            .trim()
+        )
+        .filter(Boolean)
+    : []
   return {
-    ...(typeof context.companyDomain === "string" ? { companyDomain: context.companyDomain } : {}),
-    ...(Array.isArray(context.searchHints)
-      ? {
-          searchHints: context.searchHints.filter(
-            (hint): hint is string => typeof hint === "string"
-          ),
-        }
+    ...(typeof context.companyDomain === "string" && context.companyDomain.trim()
+      ? { companyDomain: context.companyDomain }
       : {}),
+    ...(hints.length ? { searchHints: hints } : {}),
   }
 }
 
