@@ -393,6 +393,19 @@ compatibility remain available; neither implies verified routed-budget enforceme
 See the server README and
 `openspec/changes/ai-transport-capability-reporting/proposal.md`.
 
+### Company context and page provenance
+
+The server's `synthesis-prompt.ts` supplies finding IDs, source/reliability facts,
+whitelisted public `context.companyDomain/searchHints`, and valid per-page
+passages to narrative synthesis; `parseSynthesisSummary` retains summary-string
+compatibility. Prompt instructions are not factual or citation verification.
+The strict HTTP context schema bounds hints. Sources share `shared/search-hints.ts`
+for defensive library normalization; web search preserves sanitized ordered
+`metadata.pages[{url,title,text}]` alongside legacy `metadata.urls`. Aggregate-only
+findings are explicitly marked as lacking page provenance. This does not activate
+routed HTTP inference, person validation, typed company extraction or manifests.
+See `openspec/changes/company-synthesis-page-provenance/proposal.md`.
+
 ### Browser Package (`packages/browser/` — "@debriefer/browser")
 
 Browser stealth, CAPTCHA solving, authentication, and archive fallbacks.

@@ -16,6 +16,7 @@ import type {
   SourcePhaseGroup,
   Synthesizer,
 } from "@debriefer/core"
+import { buildSynthesisPrompt, parseSynthesisSummary } from "../synthesis-prompt.js"
 import { debriefRequestSchema } from "../schemas.js"
 import { createSourcesWithCategory, VALID_CATEGORIES } from "../source-registry.js"
 import type { ServerConfig } from "../config.js"
@@ -44,7 +45,7 @@ export function createDebriefRouter(config: ServerConfig): Router {
         return
       }
 
-      const { name, categories, budget, synthesis, model, prompt } = parsed.data
+      const { name, categories, budget, synthesis, model, prompt, context } = parsed.data
 
       // 2. Validate categories
       if (categories) {
@@ -92,29 +93,9 @@ export function createDebriefRouter(config: ServerConfig): Router {
           return
         }
 
-        const jsonSuffix =
-          '\nRespond ONLY with a valid JSON object: { "summary": "your synthesized summary" }'
-        const defaultPrompt =
-          "You are a research assistant. Synthesize the following findings into a clear, factual summary."
-
         synthesizer = new ClaudeSynthesizer<ResearchSubject, string>({
-          promptBuilder: (subject, findings) => ({
-            system: (prompt ?? defaultPrompt) + jsonSuffix,
-            user:
-              `Subject: ${subject.name}\n\nFindings:\n${findings.map((f) => `[${f.sourceName}] ${f.text}`).join("\n\n")}\n\n` +
-              'Respond with JSON: { "summary": "..." }',
-          }),
-          responseParser: (data: unknown): string => {
-            if (
-              data &&
-              typeof data === "object" &&
-              "summary" in data &&
-              typeof (data as { summary: unknown }).summary === "string"
-            ) {
-              return (data as { summary: string }).summary
-            }
-            throw new Error("Synthesis response missing required 'summary' string field")
-          },
+          promptBuilder: (subject, findings) => buildSynthesisPrompt(subject, findings, prompt),
+          responseParser: parseSynthesisSummary,
           apiKey: aiConfig.anthropicApiKey,
         })
       } else {
@@ -146,7 +127,7 @@ export function createDebriefRouter(config: ServerConfig): Router {
 
       // 7. Run orchestrator
       const orchestrator = new ResearchOrchestrator(phases, synthesizer, orchestratorConfig)
-      const result = await orchestrator.debrief({ id: name, name })
+      const result = await orchestrator.debrief({ id: name, name, ...(context ? { context } : {}) })
 
       res.json(result)
     } catch (error) {

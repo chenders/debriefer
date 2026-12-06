@@ -166,6 +166,16 @@ describe("SiteSearchSource", () => {
       const source = new SiteSearchSource(makeConfig({ queryTerms: "biography OR profile" }))
       expect(source.buildQuery(subject)).toBe('"John Wayne" (biography OR profile)')
     })
+
+    it("includes bounded public identity hints", () => {
+      const source = new SiteSearchSource(makeConfig({ queryTerms: "company OR profile" }))
+      expect(
+        source.buildQuery({
+          ...subject,
+          context: { searchHints: ["auraone.ai", "AI data\nevaluation"] },
+        })
+      ).toBe('"John Wayne" auraone.ai AI data evaluation (company OR profile)')
+    })
   })
 
   // ==========================================================================

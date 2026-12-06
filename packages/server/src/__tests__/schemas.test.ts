@@ -31,6 +31,10 @@ describe("debriefRequestSchema — valid inputs", () => {
       synthesis: false,
       model: "claude-opus-4-20250514",
       prompt: "Find biographical details",
+      context: {
+        searchHints: ["auraone.ai", "AI data evaluation"],
+        companyDomain: "auraone.ai",
+      },
     }
     const result = debriefRequestSchema.parse(input)
     expect(result).toEqual(input)
@@ -77,5 +81,19 @@ describe("debriefRequestSchema — invalid inputs", () => {
       categories: "news",
     })
     expect(result.success).toBe(false)
+  })
+
+  it("rejects unbounded or invalid identity context", () => {
+    expect(
+      debriefRequestSchema.safeParse({ name: "X", context: { searchHints: ["x".repeat(121)] } })
+        .success
+    ).toBe(false)
+    expect(
+      debriefRequestSchema.safeParse({ name: "X", context: { companyDomain: "https://x.test" } })
+        .success
+    ).toBe(false)
+    expect(
+      debriefRequestSchema.safeParse({ name: "X", context: { privateNotes: "secret" } }).success
+    ).toBe(false)
   })
 })

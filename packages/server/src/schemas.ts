@@ -13,6 +13,41 @@ import { z } from "zod"
  * Only `name` is required; everything else has sensible defaults
  * or is optional so callers can start with a minimal payload.
  */
+const searchHintSchema = z
+  .string()
+  .trim()
+  .min(1, "Search hints must not be empty")
+  .max(120, "Search hints must be at most 120 characters")
+
+const subjectContextSchema = z
+  .object({
+    searchHints: z
+      .array(searchHintSchema)
+      .max(8, "At most 8 search hints are supported")
+      .optional(),
+    companyDomain: z
+      .string()
+      .trim()
+      .max(253)
+      .refine((value) => {
+        const labels = value.split(".")
+        return (
+          labels.length >= 2 &&
+          labels.every(
+            (label) =>
+              label.length >= 1 &&
+              label.length <= 63 &&
+              /^[a-zA-Z0-9-]+$/.test(label) &&
+              !label.startsWith("-") &&
+              !label.endsWith("-")
+          ) &&
+          /^[a-zA-Z]+$/.test(labels.at(-1) ?? "")
+        )
+      }, "Company domain must be a hostname")
+      .optional(),
+  })
+  .strict()
+
 export const debriefRequestSchema = z.object({
   name: z.string().min(1, "Subject name is required"),
   categories: z.array(z.string()).optional(),
@@ -20,6 +55,7 @@ export const debriefRequestSchema = z.object({
   synthesis: z.boolean().default(true),
   model: z.string().optional(),
   prompt: z.string().optional(),
+  context: subjectContextSchema.optional(),
 })
 
 export type DebriefRequest = z.infer<typeof debriefRequestSchema>

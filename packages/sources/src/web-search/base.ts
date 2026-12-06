@@ -17,6 +17,7 @@ import {
 import { fetchPage } from "../shared/fetch-page.js"
 import { extractArticleContent } from "../shared/readability-extract.js"
 import { sanitizeSourceText } from "../shared/sanitize-text.js"
+import { publicSearchHints } from "../shared/search-hints.js"
 
 // ============================================================================
 // Types
@@ -135,8 +136,10 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
     subject: ResearchSubject,
     signal: AbortSignal
   ): Promise<RawFinding | null> {
-    // 1. Build query and perform search
-    const query = this.buildQuery(subject)
+    // 1. Build query and perform search. The server validates and bounds
+    // searchHints; sources still normalize defensively for library callers.
+    const hints = publicSearchHints(subject)
+    const query = [this.buildQuery(subject), ...hints].join(" ")
     const searchResults = await this.performSearch(query, signal)
 
     if (searchResults.length === 0) {
@@ -237,7 +240,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         searchEngine: this.name,
         linksFollowed: linksAttempted,
         pagesExtracted: extractedPages.length,
-        urls: extractedPages.map((p) => p.url),
+        urls: sanitizedPages.map((page) => page.url),
+        pages: sanitizedPages.map(({ url, title, text }) => ({ url, title, text })),
       },
     }
   }

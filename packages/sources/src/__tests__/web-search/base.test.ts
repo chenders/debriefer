@@ -51,8 +51,10 @@ class TestSearchSource extends WebSearchBase {
   readonly estimatedCostPerQuery = 0
 
   searchResults: WebSearchResult[] = []
+  lastQuery = ""
 
-  protected async performSearch(): Promise<WebSearchResult[]> {
+  protected async performSearch(query: string): Promise<WebSearchResult[]> {
+    this.lastQuery = query
     return this.searchResults
   }
 
@@ -176,6 +178,15 @@ describe("WebSearchBase", () => {
       expect(result!.text).toContain("This is the extracted article content")
       expect(result!.url).toBe("https://example.com/article")
       expect(result!.costUsd).toBe(0)
+    })
+
+    it("adds sanitized identity hints to the search query", async () => {
+      const source = new TestSearchSource()
+      await source.doFetch(
+        makeSubject({ context: { searchHints: ["auraone.ai", "AI data\nevaluation"] } }),
+        AbortSignal.timeout(5000)
+      )
+      expect(source.lastQuery).toBe("John Wayne auraone.ai AI data evaluation")
     })
   })
 
@@ -485,6 +496,40 @@ describe("WebSearchBase", () => {
       expect(result!.metadata!.linksFollowed).toBe(2)
       expect(result!.metadata!.pagesExtracted).toBe(1)
       expect(result!.metadata!.urls).toEqual(["https://example.com/page1"])
+    })
+
+    it("adds per-page evidence with exact passage provenance", async () => {
+      const source = new TestSearchSource()
+      source.searchResults = [
+        makeSearchResult({ url: "https://example.com/page1", title: "First" }),
+        makeSearchResult({ url: "https://example.com/page2", title: "Second" }),
+      ]
+      setupPageExtraction([
+        {
+          url: "https://example.com/page1",
+          title: "First",
+          text: longText("Alpha passage [1] [edit]"),
+        },
+        { url: "https://example.com/page2", title: "Second", text: longText("Delta passage") },
+      ])
+
+      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+
+      const pages = result!.metadata!.pages as { url: string; title: string; text: string }[]
+      expect(pages.map((page) => page.url)).toEqual([
+        "https://example.com/page1",
+        "https://example.com/page2",
+      ])
+      expect(pages.map((page) => page.title)).toEqual(["First", "Second"])
+      expect(pages[0]!.text).toContain("Alpha passage")
+      expect(pages[0]!.text).not.toContain("Delta passage")
+      expect(pages[1]!.text).toContain("Delta passage")
+      expect(pages[0]!.text).not.toContain("[1]")
+      expect(pages[0]!.text).not.toContain("[edit]")
+      expect(result!.metadata!.urls).toEqual(pages.map((page) => page.url))
+      expect(result!.text).toBe(
+        pages.map((page) => `${page.title}\n${page.text}`).join("\n\n---\n\n")
+      )
     })
   })
 
