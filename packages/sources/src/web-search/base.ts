@@ -17,6 +17,8 @@ import {
 import { fetchPage } from "../shared/fetch-page.js"
 import { extractArticleContent } from "../shared/readability-extract.js"
 import { sanitizeSourceText } from "../shared/sanitize-text.js"
+import { publicSearchHints } from "../shared/search-hints.js"
+import { publicPageUrl } from "../shared/page-url.js"
 
 // ============================================================================
 // Types
@@ -124,6 +126,11 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
    */
   protected abstract performSearch(query: string, signal: AbortSignal): Promise<WebSearchResult[]>
 
+  /** Effective query is shared by lookup cache identity and search dispatch. */
+  override buildQuery(subject: ResearchSubject): string {
+    return [super.buildQuery(subject), ...publicSearchHints(subject)].join(" ")
+  }
+
   /**
    * Full search pipeline: search → score → fetch → extract → combine.
    *
@@ -135,7 +142,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
     subject: ResearchSubject,
     signal: AbortSignal
   ): Promise<RawFinding | null> {
-    // 1. Build query and perform search
+    // 1. Build query and perform search. The server validates and bounds
+    // searchHints; sources still normalize defensively for library callers.
     const query = this.buildQuery(subject)
     const searchResults = await this.performSearch(query, signal)
 
@@ -161,7 +169,8 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
     const linksToFollow = selectedResults.slice(0, this.maxLinksToFollow)
 
     // 5. Fetch and extract content from each page
-    const extractedPages: Array<{ url: string; title: string; text: string }> = []
+    const extractedPages: Array<{ url: string; title: string; text: string; exactUrl: boolean }> =
+      []
     let linksAttempted = 0
     let linkCostUsd = 0
 
@@ -177,8 +186,10 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         if (text && text.length >= this.minContentLength) {
           extractedPages.push({
             url: result.url,
-            title: result.title ?? result.url,
+            title: result.title?.trim() || publicPageUrl(result.url) || "Untitled page",
             text,
+            // Text-only fetchers may redirect/archive; requested URL is legacy attribution only.
+            exactUrl: false,
           })
           linkCostUsd += this.estimatedCostPerQuery
         }
@@ -206,8 +217,13 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
 
       extractedPages.push({
         url: actualUrl,
-        title: extracted.title ?? result.title ?? result.url,
+        title:
+          extracted.title?.trim() ||
+          result.title?.trim() ||
+          publicPageUrl(actualUrl) ||
+          "Untitled page",
         text: extracted.text,
+        exactUrl: Boolean(pageResult.url),
       })
       linkCostUsd += this.estimatedCostPerQuery
     }
@@ -237,7 +253,11 @@ export abstract class WebSearchBase extends BaseResearchSource<ResearchSubject> 
         searchEngine: this.name,
         linksFollowed: linksAttempted,
         pagesExtracted: extractedPages.length,
-        urls: extractedPages.map((p) => p.url),
+        urls: sanitizedPages.map((page) => page.url),
+        pages: sanitizedPages.flatMap(({ url, title, text, exactUrl }) => {
+          const safeUrl = exactUrl ? publicPageUrl(url) : undefined
+          return safeUrl ? [{ url: safeUrl, title, text }] : []
+        }),
       },
     }
   }

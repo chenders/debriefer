@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { ReliabilityTier, type ResearchSubject } from "@debriefer/core"
+import { InMemoryCache, ReliabilityTier, type ResearchSubject } from "@debriefer/core"
 import { WebSearchBase, type WebSearchResult } from "../../web-search/base.js"
 
 // ============================================================================
@@ -51,8 +51,10 @@ class TestSearchSource extends WebSearchBase {
   readonly estimatedCostPerQuery = 0
 
   searchResults: WebSearchResult[] = []
+  lastQuery = ""
 
-  protected async performSearch(): Promise<WebSearchResult[]> {
+  protected async performSearch(query: string): Promise<WebSearchResult[]> {
+    this.lastQuery = query
     return this.searchResults
   }
 
@@ -176,6 +178,99 @@ describe("WebSearchBase", () => {
       expect(result!.text).toContain("This is the extracted article content")
       expect(result!.url).toBe("https://example.com/article")
       expect(result!.costUsd).toBe(0)
+    })
+
+    it("does not reuse evidence across different company hints", async () => {
+      const source = new TestSearchSource({ fetchPage: async (url) => longText(url) })
+      source.setCache(new InMemoryCache())
+      const search = vi.spyOn(
+        source as never as { performSearch(query: string): Promise<WebSearchResult[]> },
+        "performSearch"
+      )
+      source.searchResults = [makeSearchResult({ url: "https://example.com/first" })]
+      const first = await source.lookup(
+        makeSubject({ context: { searchHints: ["first-company"] } }),
+        AbortSignal.timeout(5000)
+      )
+      source.searchResults = [makeSearchResult({ url: "https://example.org/second" })]
+      const second = await source.lookup(
+        makeSubject({ context: { searchHints: ["second-company"] } }),
+        AbortSignal.timeout(5000)
+      )
+      expect(first?.metadata?.urls).toEqual(["https://example.com/first"])
+      expect(second?.metadata?.urls).toEqual(["https://example.org/second"])
+      expect(search.mock.calls.map(([query]) => query)).toEqual([
+        "John Wayne first-company",
+        "John Wayne second-company",
+      ])
+      await source.lookup(
+        makeSubject({ context: { searchHints: ["second-company"] } }),
+        AbortSignal.timeout(5000)
+      )
+      expect(search).toHaveBeenCalledTimes(2)
+    })
+
+    it.each(["https://example:example@example.com/page", "https://example.com/\ninjected"])(
+      "omits unsafe generated titles and page URLs while preserving legacy fields: %j",
+      async (url) => {
+        const source = new TestSearchSource({ fetchPage: async () => longText("Evidence") })
+        source.searchResults = [makeSearchResult({ url, title: "" })]
+        const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+        expect(result?.metadata?.pages).toEqual([])
+        expect(result?.metadata?.urls).toEqual([url])
+        expect(result?.text).toContain("Untitled page")
+        expect(result?.text).not.toContain(url)
+      }
+    )
+
+    it.each(["custom", "default"])("keeps untitled page evidence with %s fetch", async (mode) => {
+      const source = new TestSearchSource(
+        mode === "custom" ? { fetchPage: async (url) => longText(url) } : {}
+      )
+      source.searchResults = [
+        makeSearchResult({ url: "https://example.com/titled", title: "Titled" }),
+        makeSearchResult({ url: "https://example.com/untitled", title: " " }),
+      ]
+      setupPageExtraction([
+        { url: "https://example.com/titled", title: "Titled" },
+        { url: "https://example.com/untitled", title: "" },
+      ])
+      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+      expect(result?.text).toContain("https://example.com/untitled")
+      expect(result?.metadata?.pages).toEqual(
+        mode === "custom"
+          ? []
+          : [
+              expect.objectContaining({ title: "Titled", url: "https://example.com/titled" }),
+              expect.objectContaining({
+                title: "https://example.com/untitled",
+                url: "https://example.com/untitled",
+                text: expect.any(String),
+              }),
+            ]
+      )
+    })
+
+    it("retains archive text without asserting an unobserved custom-fetch URL", async () => {
+      const fetchArchive = vi.fn().mockResolvedValue(longText("Archived company passage"))
+      const source = new TestSearchSource({ fetchPage: fetchArchive })
+      source.searchResults = [makeSearchResult({ url: "https://example.com/failed-live" })]
+      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+      expect(fetchArchive).toHaveBeenCalledWith(
+        "https://example.com/failed-live",
+        expect.any(AbortSignal)
+      )
+      expect(result?.text).toContain("Archived company passage")
+      expect(result?.metadata?.urls).toEqual(["https://example.com/failed-live"])
+      expect(result?.metadata?.pages).toEqual([])
+    })
+    it("adds sanitized identity hints to the search query", async () => {
+      const source = new TestSearchSource()
+      await source.doFetch(
+        makeSubject({ context: { searchHints: ["auraone.ai", "AI data\nevaluation"] } }),
+        AbortSignal.timeout(5000)
+      )
+      expect(source.lastQuery).toBe("John Wayne auraone.ai AI data evaluation")
     })
   })
 
@@ -485,6 +580,40 @@ describe("WebSearchBase", () => {
       expect(result!.metadata!.linksFollowed).toBe(2)
       expect(result!.metadata!.pagesExtracted).toBe(1)
       expect(result!.metadata!.urls).toEqual(["https://example.com/page1"])
+    })
+
+    it("adds per-page evidence with exact passage provenance", async () => {
+      const source = new TestSearchSource()
+      source.searchResults = [
+        makeSearchResult({ url: "https://example.com/page1", title: "First" }),
+        makeSearchResult({ url: "https://example.com/page2", title: "Second" }),
+      ]
+      setupPageExtraction([
+        {
+          url: "https://example.com/page1",
+          title: "First",
+          text: longText("Alpha passage [1] [edit]"),
+        },
+        { url: "https://example.com/page2", title: "Second", text: longText("Delta passage") },
+      ])
+
+      const result = await source.doFetch(makeSubject(), AbortSignal.timeout(5000))
+
+      const pages = result!.metadata!.pages as { url: string; title: string; text: string }[]
+      expect(pages.map((page) => page.url)).toEqual([
+        "https://example.com/page1",
+        "https://example.com/page2",
+      ])
+      expect(pages.map((page) => page.title)).toEqual(["First", "Second"])
+      expect(pages[0]!.text).toContain("Alpha passage")
+      expect(pages[0]!.text).not.toContain("Delta passage")
+      expect(pages[1]!.text).toContain("Delta passage")
+      expect(pages[0]!.text).not.toContain("[1]")
+      expect(pages[0]!.text).not.toContain("[edit]")
+      expect(result!.metadata!.urls).toEqual(pages.map((page) => page.url))
+      expect(result!.text).toBe(
+        pages.map((page) => `${page.title}\n${page.text}`).join("\n\n---\n\n")
+      )
     })
   })
 

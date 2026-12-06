@@ -20,6 +20,7 @@ import { searchDuckDuckGo, type SearchResult } from "../shared/duckduckgo-search
 import { fetchPage } from "../shared/fetch-page.js"
 import { extractArticleContent } from "../shared/readability-extract.js"
 import { sanitizeSourceText } from "../shared/sanitize-text.js"
+import { publicSearchHints } from "../shared/search-hints.js"
 
 // ============================================================================
 // Types
@@ -154,10 +155,14 @@ export class SiteSearchSource extends BaseResearchSource<ResearchSubject> {
    */
   buildQuery(subject: ResearchSubject): string {
     const base = `"${subject.name}"`
+    // Caller-supplied public searchHints (validated by the server) help sparse
+    // names resolve. Structured sources keep exact-name behavior.
+    const hints = publicSearchHints(subject)
+    const withHints = hints.length > 0 ? `${base} ${hints.join(" ")}` : base
     if (this.config.queryTerms) {
-      return `${base} (${this.config.queryTerms})`
+      return `${withHints} (${this.config.queryTerms})`
     }
-    return base
+    return withHints
   }
 
   /**

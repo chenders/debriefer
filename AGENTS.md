@@ -393,6 +393,30 @@ compatibility remain available; neither implies verified routed-budget enforceme
 See the server README and
 `openspec/changes/ai-transport-capability-reporting/proposal.md`.
 
+### Company context and page provenance
+
+The server's `synthesis-prompt.ts` supplies finding IDs, source/reliability facts,
+whitelisted public `context.companyDomain/searchHints`, and valid per-page
+passages to narrative synthesis; `parseSynthesisSummary` retains summary-string
+compatibility. Prompt instructions are not factual or citation verification.
+The strict HTTP context schema bounds hints. Sources share `shared/search-hints.ts`
+for defensive library normalization; web search preserves sanitized ordered
+`metadata.pages[{url,title,text}]` alongside legacy `metadata.urls`. Aggregate-only
+findings are explicitly marked as lacking page provenance. This does not activate
+routed HTTP inference, person validation, typed company extraction or manifests.
+Search dispatch and cache identity must use the same effective query, including
+public hints; test via `lookup()` with a real cache, not only direct fetch helpers.
+New page URLs must be credential-free, single-line HTTP(S); blank titles fall back
+to their validated page URL (or a neutral title for rejected URLs), so mixed
+findings retain every usable passage without copying unsafe generated citations.
+Empty or C0/C1 control-only hints are not identity evidence; use the unknown verdict.
+Text-only custom fetchers omit exact page provenance because their actual fetched
+URL is unobserved. Preserve distinct passages at one URL; deduplicate citations,
+not evidence, unless both canonical URL and passage are identical.
+Bound hints by Unicode characters and reject or repair lone surrogates before
+query encoding.
+See `openspec/changes/company-synthesis-page-provenance/proposal.md`.
+
 ### Browser Package (`packages/browser/` — "@debriefer/browser")
 
 Browser stealth, CAPTCHA solving, authentication, and archive fallbacks.

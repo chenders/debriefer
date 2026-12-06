@@ -44,8 +44,9 @@ vi.mock("@debriefer/ai", async (importOriginal) => ({
 }))
 
 import { createDebriefRouter } from "../../routes/debrief.js"
+import { ResearchOrchestrator, NoopSynthesizer, ReliabilityTier } from "@debriefer/core"
+import { ClaudeSynthesizer } from "@debriefer/ai"
 import * as sourceRegistry from "../../source-registry.js"
-import { ResearchOrchestrator, NoopSynthesizer } from "@debriefer/core"
 import type { ServerConfig } from "../../config.js"
 
 // ============================================================================
@@ -72,6 +73,7 @@ function createApp(config: ServerConfig = baseConfig): express.Express {
 beforeEach(() => {
   vi.mocked(ResearchOrchestrator).mockClear()
   vi.mocked(NoopSynthesizer).mockClear()
+  vi.mocked(ClaudeSynthesizer).mockClear()
 })
 
 // ============================================================================
@@ -114,6 +116,60 @@ describe("POST /api/debrief — validation", () => {
 // ============================================================================
 
 describe("POST /api/debrief — success", () => {
+  it("rejects malformed Unicode hints before research", async () => {
+    const res = await request(createApp(baseConfig))
+      .post("/api/debrief")
+      .send({ name: "Example", synthesis: false, context: { searchHints: ["broken\ud800"] } })
+    expect(res.status).toBe(400)
+    expect(ResearchOrchestrator).not.toHaveBeenCalled()
+  })
+  it("passes validated public identity context to research", async () => {
+    const context = { companyDomain: "example.com", searchHints: ["Example Company"] }
+    const res = await request(createApp())
+      .post("/api/debrief")
+      .send({ name: "Example", synthesis: false, context })
+    expect(res.status).toBe(200)
+    const orchestrator = vi.mocked(ResearchOrchestrator).mock.results[0]!.value as {
+      debrief: ReturnType<typeof vi.fn>
+    }
+    expect(orchestrator.debrief).toHaveBeenCalledWith({ id: "Example", name: "Example", context })
+  })
+
+  it("wires page evidence and the summary parser into synthesis", async () => {
+    const context = { companyDomain: "example.com", searchHints: ["Company evidence"] }
+    const res = await request(
+      createApp({ ...baseConfig, ai: { provider: "anthropic", anthropicApiKey: "example" } })
+    )
+      .post("/api/debrief")
+      .send({ name: "Example", context, prompt: "Company research." })
+    expect(res.status).toBe(200)
+    const options = vi.mocked(ClaudeSynthesizer).mock.calls[0]![0]
+    const rendered = options.promptBuilder({ id: "Example", name: "Example", context }, [
+      {
+        sourceName: "Example News",
+        sourceType: "example-news",
+        text: "Aggregate.",
+        confidence: 0.9,
+        costUsd: 0,
+        reliabilityTier: ReliabilityTier.TIER_1_NEWS,
+        reliabilityScore: 0.95,
+        url: "https://example.com/story",
+        metadata: {
+          pages: [{ url: "https://example.com/story", title: "Story", text: "Exact passage." }],
+        },
+      },
+    ])
+    expect(rendered.user).toContain("### F1")
+    expect(rendered.user).toContain(
+      "URL: https://example.com/story\nTitle: Story\nPassage:\nExact passage."
+    )
+    expect(rendered.user).toContain("Company evidence")
+    expect(rendered.system).toContain("Company research.")
+    expect(options.responseParser({ summary: "Cited narrative [F1]." })).toBe(
+      "Cited narrative [F1]."
+    )
+    expect(() => options.responseParser({ summary: 1 })).toThrow("missing required 'summary'")
+  })
   it("returns 200 with debrief result for valid request", async () => {
     const res = await request(createApp())
       .post("/api/debrief")

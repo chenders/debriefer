@@ -132,6 +132,20 @@ Runs research on a single subject and returns findings, optionally synthesized b
 | `model`      | `string`   | No       | `DEFAULT_MODEL`  | Model override for synthesis                       |
 | `prompt`     | `string`   | No       | built-in default | System prompt override for synthesis               |
 
+Optional `context` accepts only `companyDomain` (a hostname, not a URL) and
+`searchHints` (at most eight trimmed, nonempty strings of 120 characters).
+Unknown context fields are rejected. These public identity hints reach research
+and synthesis; do not put private notes in them.
+
+Web-search findings retain ordered sanitized `metadata.pages` objects with
+`url`, `title` and `text`, plus legacy `metadata.urls`. Text-only custom fetchers
+cannot report the actual fetched URL; their results retain aggregate text and
+legacy URLs but omit exact `metadata.pages` provenance. Synthesis renders valid
+pages separately with finding IDs and safe citation URLs. Missing or malformed
+pages fall back to aggregate evidence explicitly marked as lacking page-level
+provenance. The narrative result remains a summary string; prompt instructions
+do not independently verify identity, facts or citation correctness.
+
 ## Example curl Commands
 
 **Health check**
