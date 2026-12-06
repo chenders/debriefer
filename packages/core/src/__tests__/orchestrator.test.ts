@@ -639,6 +639,88 @@ describe("ResearchOrchestrator", () => {
 
     describe("per-subject estimated dispatch bound", () => {
       it.each([false, true])(
+        "consumes async budget telemetry rejections (sequential=%s)",
+        async (sequential) => {
+          const source = createMockSource({
+            isFree: false,
+            estimatedCostPerQuery: 0.02,
+            finding: makeFinding({ costUsd: 0.02 }),
+          })
+          const recordError = vi.fn(async () => {
+            throw new Error("async error sink failed")
+          })
+          const result = await new ResearchOrchestrator(
+            [{ ...makePhase(1, [source]), sequential }],
+            createMockSynthesizer(),
+            {
+              costLimits: { maxCostPerSubject: 0.03 },
+              telemetry: {
+                recordEvent: vi.fn(async () => {
+                  throw new Error("async event sink failed")
+                }),
+                recordError,
+                startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+              },
+            }
+          ).debrief(makeSubject())
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+          expect(result.findings[0]!.costUsd).toBe(0.02)
+          expect(result.totalCostUsd).toBe(0.03)
+          expect(recordError).toHaveBeenCalledWith(
+            expect.any(Error),
+            expect.objectContaining({ operation: "budget_telemetry" })
+          )
+        }
+      )
+
+      it.each([false, true])(
+        "preserves malformed findings and later dispatch with failing diagnostics (sequential=%s)",
+        async (sequential) => {
+          for (const bounded of [false, true]) {
+            for (const asyncSink of [false, true]) {
+              const source = createMockSource({
+                isFree: false,
+                estimatedCostPerQuery: 0.01,
+                finding: makeFinding({ costUsd: NaN }),
+              })
+              const later = createMockSource({
+                isFree: false,
+                estimatedCostPerQuery: 0.01,
+                finding: makeFinding({ costUsd: 0.01 }),
+              })
+              const recordError = asyncSink
+                ? vi.fn(async () => {
+                    throw new Error("async diagnostic failed")
+                  })
+                : vi.fn(() => {
+                    throw new Error("diagnostic failed")
+                  })
+              const result = await new ResearchOrchestrator(
+                [{ ...makePhase(1, [source]), sequential }, makePhase(2, [later])],
+                createMockSynthesizer(),
+                {
+                  costLimits: bounded ? { maxCostPerSubject: 0.03 } : undefined,
+                  telemetry: {
+                    recordEvent: vi.fn(),
+                    recordError,
+                    startSpan: vi.fn(() => ({ setAttributes: vi.fn(), end: vi.fn() })),
+                  },
+                }
+              ).debrief(makeSubject())
+              await new Promise<void>((resolve) => setTimeout(resolve, 0))
+              expect(later.lookup).toHaveBeenCalledTimes(1)
+              expect(result.findings.map((finding) => finding.costUsd)).toEqual([0, 0.01])
+              expect(result.totalCostUsd).toBe(0.02)
+              expect(recordError).toHaveBeenCalledWith(
+                expect.any(Error),
+                expect.objectContaining({ operation: "reported_cost" })
+              )
+            }
+          }
+        }
+      )
+
+      it.each([false, true])(
         "preserves paid results when budget telemetry fails (sequential=%s)",
         async (sequential) => {
           const source = createMockSource({

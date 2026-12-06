@@ -211,10 +211,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
         return undefined
       return estimate
     } catch (error) {
-      this.telemetry.recordError(error instanceof Error ? error : new Error(String(error)), {
-        source: source.name,
-        operation: "reservation_quote",
-      })
+      this.recordBudgetError(error, { source: source.name, operation: "reservation_quote" })
       return undefined
     }
   }
@@ -253,7 +250,7 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
   }
 
   private recordReportError(source: MinimalSource<TSubject>, error: Error): void {
-    this.telemetry.recordError(error, { source: source.name, operation: "reported_cost" })
+    this.recordBudgetError(error, { source: source.name, operation: "reported_cost" })
   }
 
   /**
@@ -399,19 +396,30 @@ export class ResearchOrchestrator<TSubject extends ResearchSubject, TOutput> {
     })
   }
 
-  /** Budget observability must not discard completed work, even if reporting fails. */
+  /** Budget observability must not discard work or leak asynchronous rejections. */
   private recordBudgetEvent(name: string, attributes: Record<string, unknown>): void {
+    const reportFailure = (error: unknown): void => {
+      this.recordBudgetError(error, { operation: "budget_telemetry", event: name })
+    }
     try {
-      this.telemetry.recordEvent(name, attributes)
+      void Promise.resolve(this.telemetry.recordEvent(name, attributes)).catch(reportFailure)
     } catch (error) {
-      try {
-        this.telemetry.recordError(error instanceof Error ? error : new Error(String(error)), {
-          operation: "budget_telemetry",
-          event: name,
-        })
-      } catch {
+      reportFailure(error)
+    }
+  }
+
+  private recordBudgetError(error: unknown, context: Record<string, unknown>): void {
+    try {
+      void Promise.resolve(
+        this.telemetry.recordError(
+          error instanceof Error ? error : new Error(String(error)),
+          context
+        )
+      ).catch(() => {
         // The reporting channel itself failed; preserve the result and accounting.
-      }
+      })
+    } catch {
+      // A broken diagnostic sink cannot invalidate completed source work.
     }
   }
 
